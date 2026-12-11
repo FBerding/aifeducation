@@ -12,14 +12,13 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>
 
-import torch 
-import torch.nn as nn
-from torch.autograd import Function
-import numpy as np
-import math
-import safetensors
 
-from .CLSUtils import get_SeqLen_from_mask, get_FeatureMask_from_mask
+import torch
+from torch import nn
+from torch.autograd import Function
+
+from .CLSUtils import get_FeatureMask_from_mask
+
 
 class GlobalNormWithMask(nn.Module):
     """Global normalization across batch, time, and features with masking and Bessel correction."""
@@ -62,8 +61,6 @@ class GlobalNormWithMask(nn.Module):
         x_norm = ((x - mean) / torch.sqrt(var + self.eps)) * self.weight + self.bias
         x_final = torch.where(valid_mask, x_norm, self.pad_value)
         return x_final, mask_times
-
-
 
 #LayerNorm_with_Mask------------------------------------------------------------
 #Layer generating the Layer Norm for sequential data.
@@ -341,7 +338,7 @@ class PowerNormFunction(Function):
             Lambda = (X_hat * dL_dX_hat).mean(dim=0).detach()
 
             # EMA (Exponential Moving Average) update of nu
-            nu.mul_((1 - (1 - alpha) * Gamma)).add_((1 - alpha) * Lambda)
+            nu.mul_(1 - (1 - alpha) * Gamma).add_((1 - alpha) * Lambda)
 
             correction = nu
         else:

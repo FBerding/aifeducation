@@ -61,7 +61,7 @@ class ModelTrainer():
     self.device=rank
     self.world_size=world_size
   #------------------------------------------------------------------------------
-  def config_for_StandardClassifier(self,model,features,times,final_dim,loss_cls_fct_name, optimizer_method,scheduler_type,amp, lr_rate,lr_min, lr_warm_up_ratio, epochs, trace,batch_size,
+  def config_for_StandardClassifier(self,model,features,times,final_dim,loss_cls_fct_name, optimizer_method,scheduler_type,amp, lr_rate,lr_min, lr_warm_up_ratio, epochs,patience, trace,batch_size,
     train_data,val_data,filepath,use_callback,n_classes,class_weights,comp_use,comp_backend,comp_mode,ddp_use,test_data=None,
     log_dir=None, log_write_interval=10, log_top_value=0, log_top_total=1, log_top_message="NA"):
     self.ddp_use=ddp_use
@@ -77,6 +77,7 @@ class ModelTrainer():
     self.lr_min =lr_min
     self.lr_warm_up_ratio=lr_warm_up_ratio
     self.epochs=epochs
+    self.patience=patience
     self.trace=trace
     self.batch_size=batch_size
     self.train_data=train_data
@@ -99,7 +100,7 @@ class ModelTrainer():
       name=self.loss_cls_fct_name,
       class_weights=self.class_weights
     )
-  def config_for_ClassifierPrototype(self,model,features,times,final_dim,loss_pt_fct_name , optimizer_method, scheduler_type, amp,ddp_use,comp_use,comp_backend,comp_mode,lr_rate,lr_min, lr_warm_up_ratio, epochs, trace,Ns,Nq,
+  def config_for_ClassifierPrototype(self,model,features,times,final_dim,loss_pt_fct_name , optimizer_method, scheduler_type, amp,ddp_use,comp_use,comp_backend,comp_mode,lr_rate,lr_min, lr_warm_up_ratio, epochs,patience, trace,Ns,Nq,
     loss_alpha, loss_margin, train_data,val_data,filepath,use_callback,n_classes,sampling_separate,sampling_shuffle,test_data=None,
     log_dir=None, log_write_interval=10, log_top_value=0, log_top_total=1, log_top_message="NA"):
     self.model=model
@@ -118,6 +119,7 @@ class ModelTrainer():
     self.lr_min =lr_min
     self.lr_warm_up_ratio=lr_warm_up_ratio
     self.epochs=epochs
+    self.patience=patience
     self.trace=trace
     self.Ns=Ns
     self.Nq=Nq
@@ -142,10 +144,11 @@ class ModelTrainer():
       margin=self.loss_margin,
       alpha=self.loss_alpha
     )
-  def config_for_TEFeatureExtractor(self,model,optimizer_method,times,features,scheduler_type,amp, lr_rate,lr_min, lr_warm_up_ratio, epochs, trace,batch_size,
-    train_data,val_data,filepath,use_callback,comp_use,comp_backend,comp_mode,ddp_use,
+  def config_for_TEFeatureExtractor(self,model,optimizer_method,times,features,scheduler_type,amp, lr_rate,lr_min, lr_warm_up_ratio, epochs,patience, trace,batch_size,
+    train_data,val_data,filepath,use_callback,comp_use,comp_backend,comp_mode,ddp_use,pad_value,fe_loss_type,fe_loss_alpha,fe_loss_lambda,
     log_dir=None, log_write_interval=10, log_top_value=0, log_top_total=1, log_top_message="NA"):
     self.model=model
+    self.pad_value=pad_value
     self.ddp_use=ddp_use
     self.optimizer_method=optimizer_method
     self.times=times
@@ -159,6 +162,7 @@ class ModelTrainer():
     self.lr_min=lr_min
     self.lr_warm_up_ratio=lr_warm_up_ratio
     self.epochs=epochs
+    self.patience=patience
     self.trace=trace
     self.batch_size=batch_size
     self.train_data=train_data
@@ -171,11 +175,16 @@ class ModelTrainer():
     self.log_top_value=log_top_value
     self.log_top_total=log_top_total
     self.log_top_message=log_top_message
+    self.fe_loss_type=fe_loss_type
+    self.fe_loss_alpha=fe_loss_alpha
+    self.fe_loss_lambda=fe_loss_lambda
     #Loss
     self.loss_fct=feature_extractor_loss(
-      batch_size=self.batch_size,
-      times=self.times,
-      features=self.features
+      pad_value=self.pad_value,
+      loss_type=self.fe_loss_type,
+      alpha=self.fe_loss_alpha,
+      p_lambda=self.fe_loss_lambda,
+      features_in=self.features
     )
   def get_device(self):
     return 'cuda' if torch.cuda.is_available() else 'cpu'
@@ -210,6 +219,7 @@ class ModelTrainer():
         tmp_metric_storage=np.ones((2,epochs))*-100
       storage[metric]=  tmp_metric_storage
     storage["checkpoints"]=np.zeros((epochs))
+    storage["final_epoch"]=np.zeros((1))
     return storage
 
   def create_p_confusion_matrix(self,prob,label_idx,num_classes):
@@ -410,7 +420,7 @@ class ModelTrainer():
     elif self.model_type=="TEFeatureExtractor":
       #Numpys for Saving Training History
       self.metric_storage=self.create_metric_storage(
-        metric_names=["loss"],
+        metric_names=["loss","recon","kld","mmd","magnitude","pairwise_cosine","mean_euc_distance","decor"],
         epochs=self.epochs,
         inc_test=True if not (self.test_data is None) else False
       )
@@ -445,6 +455,7 @@ class ModelTrainer():
       loss_fct=self.loss_fct,
       model_type=self.model_type
     )
+    self.model_w_loss.set_total_epochs(self.epochs)
   def prepare_ModelWithLoss(self):
     self.trainer=self.model_w_loss.to(dtype=self.dtype,device=self.device)
     #Compile
@@ -661,6 +672,14 @@ class ModelTrainer():
   
   def run_epoch_autoencoder(self,cblock,epoch,dataloader):
     total_loss=0.0
+    loss_recon=0.0
+    loss_kld=0.0
+    loss_mmd=0.0
+    loss_magnitude=0.0
+    loss_pairwise_cosine=0.0
+    loss_mean_euc_distance=0.0
+    loss_decor=0.0
+    self.trainer.set_epoch(epoch)
     if cblock=="train":
       self.trainer.train()
       ctx=torch.enable_grad()
@@ -673,12 +692,12 @@ class ModelTrainer():
         self.static_label.copy_(batch["labels"],non_blocking=True)
         #Forward
         with torch.autocast(device_type=self.device_type, dtype=self.amp_dtype, enabled=self.amp):
-          loss,output=self.trainer.train_and_eval_feature_extractor(self.static_input,self.static_label)
+          loss,output,diagnostic=self.trainer.train_and_eval_feature_extractor(self.static_input,self.static_label)
         #Backward
         if cblock=="train":
           self.amp_scaler.scale(loss).backward()
           self.amp_scaler.unscale_(self.optimizer)
-          torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=1.0,foreach=True)
+          torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=0.5,foreach=True)
           self.amp_scaler.step(self.optimizer)
           self.amp_scaler.update()
           if self.scheduler is not None:
@@ -689,12 +708,28 @@ class ModelTrainer():
         output=output[0].detach()
         #Metrics
         total_loss +=loss.item()
+        loss_recon+=diagnostic[0]
+        loss_kld+=diagnostic[1]
+        loss_mmd+=diagnostic[2]
+        loss_magnitude+=diagnostic[3]
+        loss_pairwise_cosine+=diagnostic[4]
+        loss_mean_euc_distance+=diagnostic[5]
+        loss_decor+=diagnostic[6]
         #Update log file
         self.logger.inc_value("bottom")
         self.logger.write_log()
         self.logger.write_history_log(self.metric_storage["loss"])
     #Calc final metrics for epoch
-    results={"loss":total_loss/len(dataloader)}
+    results={
+      "loss":total_loss/len(dataloader),
+      "recon":loss_recon/len(dataloader),
+      "kld":loss_kld/len(dataloader),
+      "mmd":loss_mmd/len(dataloader),
+      "magnitude":loss_magnitude/len(dataloader),
+      "pairwise_cosine":loss_pairwise_cosine/len(dataloader),
+      "mean_euc_distance":loss_mean_euc_distance/len(dataloader),
+      "decor":loss_decor/len(dataloader)
+    }
     #Save metrics
     self.add_metrics(
       metrics=results,
@@ -737,9 +772,16 @@ class ModelTrainer():
         self.metric_storage["checkpoints"][epoch]=1
         self.elc=epoch+1
 
-  def check_convergence(self,train_results):
+  def check_convergence(self,train_results,epoch):
     if self.model_type=="ClassifierStandard" or self.model_type=="ClassifierPrototype":
-      if train_results["loss"]<1e-3 and train_results["s_avg_iota"]>=.98:
+      if (train_results["loss"]<1e-3 and train_results["s_avg_iota"]>=.98) or ((epoch>self.elc+self.patience) and (epoch>self.lr_warm_up_ratio*self.epochs+self.patience)):
+        if self.trace:
+          print("\n")
+        return True
+      else:
+        return False
+    elif self.model_type=="TEFeatureExtractor":
+      if epoch>self.elc+self.patience and (epoch>self.lr_warm_up_ratio*self.epochs+self.patience):
         if self.trace:
           print("\n")
         return True
@@ -748,6 +790,7 @@ class ModelTrainer():
     
   def run_epochs(self):
     if self.model_type=="ClassifierStandard":
+      tmp_epoch=0
       for epoch in range(self.epochs):
         train_results=self.run_epoch_cls(cblock="train",epoch=epoch,dataloader=self.trainloader)
         if self.valloader is not None:
@@ -779,11 +822,15 @@ class ModelTrainer():
             best_loss=self.best_val_loss,
             elc=self.elc
           )
+          tmp_epoch=epoch+1
           #Check if there are furhter information for training-----------------------
           # If there are no addtiononal information. Stop training and continue
-          if self.check_convergence(train_results):
+          if self.check_convergence(train_results,epoch):
+            self.metric_storage["final_epoch"]=tmp_epoch
             break
+      self.metric_storage["final_epoch"]=tmp_epoch
     elif self.model_type=="ClassifierPrototype":
+      tmp_epoch=0
       for epoch in range(self.epochs):
         train_results=self.run_epoch_cls_pt(cblock="train",epoch=epoch,dataloader=self.trainloader)
         if self.valloader is not None:
@@ -815,12 +862,16 @@ class ModelTrainer():
             best_loss=self.best_val_loss,
             elc=self.elc
           )
+          tmp_epoch=epoch+1
           #Check if there are furhter information for training-----------------------
           # If there are no addtiononal information. Stop training and continue
-          if self.check_convergence(train_results):
+          if self.check_convergence(train_results,epoch):
+            self.metric_storage["final_epoch"]=tmp_epoch
             break
+      self.metric_storage["final_epoch"]=tmp_epoch
         
     elif self.model_type=="TEFeatureExtractor":
+        tmp_epoch=0
         for epoch in range(self.epochs):
           train_results=self.run_epoch_autoencoder(cblock="train",epoch=epoch,dataloader=self.trainloader)
           if self.valloader is not None:
@@ -847,6 +898,13 @@ class ModelTrainer():
               best_loss=self.best_val_loss,
               elc=self.elc
             )
+            tmp_epoch=epoch+1
+            #Check if there are furhter information for training-----------------------
+            # If there are no addtiononal information. Stop training and continue
+            if self.check_convergence(train_results,epoch):
+              self.metric_storage["final_epoch"]=tmp_epoch
+              break    
+        self.metric_storage["final_epoch"]=tmp_epoch    
     else:
       print("Error")
   
@@ -872,7 +930,7 @@ class ModelTrainer():
     # 1. Prepare Model
     self.create_ModelWithLoss()
     self.prepare_ModelWithLoss()
-    # 2. Prepare Datasloader
+    # 2. Prepare Dataloader
     self.prepare_dataloader()
     # 3. Create Optimizer, Scheduler, and Scaler for AMP
     self.create_optimizer_scaler_scheduler()
@@ -964,6 +1022,8 @@ class ModelWithLoss(torch.nn.Module):
       self.model=model
       self.loss_fct=loss_fct
       self.model_type=  model_type
+      self.epoch=0
+      self.epochs=0
       if self.model_type=="ClassifierStandard":
         self.forward=self.train_and_eval_standard
       elif self.model_type=="ClassifierPrototype":
@@ -997,8 +1057,19 @@ class ModelWithLoss(torch.nn.Module):
     output=self.model(static_input,encoder_mode=False)
     predictions=output[0]
     latent_space=output[1]
-    loss=self.loss_fct(predictions,static_target,latent_space)
-    return loss, output
+    mu=output[2]
+    log_var=output[3]
+    mask=output[4]
+    mask_latent=output[5]
+    loss_all=self.loss_fct(predictions,static_target,latent_space,mu,log_var,mask,mask_latent,beta=max(0.0,min(self.epoch/(1*self.epochs),1)))
+    loss=loss_all[0]
+    diagnostic=loss_all[1]
+    return loss, output,diagnostic
+  
+  def set_total_epochs(self,epochs):
+    self.epochs=epochs
+  def set_epoch(self,epoch):
+    self.epoch=epoch 
 
 
 #def prepare_model(model):

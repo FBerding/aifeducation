@@ -1049,7 +1049,7 @@ ModelsBasedOnTextEmbeddings <- R6::R6Class(
         formula = delta ~ index,
         data = lr_estimation_results,
         span = 0.85
-        )
+      )
       lr_estimation_results$smoothed_delta <- predict(smoothed_fct)
       lr_estimation_results$smoothed_delta_imp <- lr_estimation_results$smoothed_delta < 0.0
       # Calculate gradient and calculate turning point

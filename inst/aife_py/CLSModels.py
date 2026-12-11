@@ -12,43 +12,33 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>
 
-import torch 
-import numpy as np
-import math
-import safetensors
 import types
-import json
 
+import numpy as np
+import torch
+
+from .CLSUtils import save_config, write_config_to_json
 from .Layers import (
-  masking_layer,
-  layer_dropout_with_mask,
-  exreme_pooling_over_time,
-  pairwise_orthogonal_dense,
   dense_layer_with_mask,
+  exreme_pooling_over_time,
   layer_adaptive_extreme_pooling_1d,
-  merge_layer,
   layer_class_mean,
   layer_protonet_metric,
-  layer_residual_connection
+  layer_residual_connection,
+  masking_layer,
+  merge_layer,
+  pairwise_orthogonal_dense,
 )
-
-from .Stacks import (
-  stack_tf_encoder_layer,
-  stack_recurrent_layers,
-  stack_n_gram_convolution,
-  stack_dense_layer
-)
-
-from .CLSUtils import(
-  save_config,
-  write_config_to_json
-)
-
 from .Normalizers import (
-  get_layer_normalization, 
-  identity_layer,
   get_FeatureMask_from_mask,
-  get_SeqLen_from_mask
+  get_layer_normalization,
+  identity_layer,
+)
+from .Stacks import (
+  stack_dense_layer,
+  stack_n_gram_convolution,
+  stack_recurrent_layers,
+  stack_tf_encoder_layer,
 )
 
 
@@ -211,6 +201,7 @@ class TEClassifierSequential(torch.nn.Module):
       elif self.cls_pooling_type == "MinMaxTimes":
           self.cls_pooling_features=2*self.feat_size
           self.summarize_layer_features=torch.nn.Identity()     
+      
       self.residual_connection=layer_residual_connection(skip_connection_type,pad_value)  
       
       self.final_normalization=get_layer_normalization(
@@ -231,6 +222,7 @@ class TEClassifierSequential(torch.nn.Module):
                 input_size=self.cls_pooling_features,
                 output_size=n_target_levels,
                 bias=True,
+                bias=True,
                 pre_dense=False,
                 device=device, 
                 dtype=dtype)
@@ -238,6 +230,7 @@ class TEClassifierSequential(torch.nn.Module):
           self.classification_head=pairwise_orthogonal_dense(
                 input_size=self.cls_pooling_features,
                 output_size=n_target_levels,
+                bias=True,
                 bias=True,
                 pre_dense=True,
                 device=device, 
@@ -249,9 +242,8 @@ class TEClassifierSequential(torch.nn.Module):
     y_original,mask_original=self.masking_layer(x)
     y_normalized,mask_normalized=self.init_normalizer(y_original,mask_original)
     y_resized,mask_resized=self.features_resize_layer(y_normalized,mask_normalized)
-    # Apply N-gram convolution before transformer encoder (fixing 1.1.7 unbound var)
-    y,mask=self.stack_n_gram_convolution(y_resized,mask_resized)
-    y,mask=self.stack_tf_encoder_layer(y,mask)
+    y,mask=self.stack_n_gram_convolution(y,mask)
+    y,mask=self.stack_tf_encoder_layer(y_resized,mask_resized)
     y,mask=self.stack_recurrent_layers(y,mask)
     y,mask=self.stack_dense_layer(y,mask)
     y_final,mask_final=self.residual_connection(y_resized,y,mask)
@@ -756,7 +748,7 @@ class TEClassifierReferencePoint(torch.nn.Module):
     )
     self.distance_layer = layer_protonet_metric(metric_type=self.metric_type)
     #Prob Builder
-    self.softmax_temp = torch.nn.parameter.Parameter((torch.ones(1)))
+    self.softmax_temp = torch.nn.parameter.Parameter(torch.ones(1))
     self.prob_builder_act=torch.nn.Softmax(dim=1)
     #Reference Points
     self.ref_points=torch.nn.Embedding(
@@ -827,9 +819,7 @@ class TEClassifierPrototype(torch.nn.Module):
         self.cls_pooling_features=feat_size
       elif cls_pooling_type=="MinMaxTimes":
         self.cls_pooling_features=2*feat_size
-      elif cls_pooling_type=="AverageTimes":
-        self.cls_pooling_features=feat_size
-      elif cls_pooling_type=="WeightedAverageTimes":
+      elif cls_pooling_type=="AverageTimes" or cls_pooling_type=="WeightedAverageTimes":
         self.cls_pooling_features=feat_size
       else:
         self.cls_pooling_features=cls_pooling_features
@@ -898,10 +888,8 @@ class TEClassifierPrototype(torch.nn.Module):
         self.merge_pooling_features=feat_size
       elif merge_pooling_type=="MinMaxTimes":
         self.merge_pooling_features=2*feat_size
-      elif merge_pooling_type=="AverageTimes":
+      elif merge_pooling_type=="AverageTimes" or merge_pooling_type=="WeightedAverageTimes":
         self.merge_pooling_features=feat_size
-      elif merge_pooling_type=="WeightedAverageTimes":
-        self.merge_pooling_features=feat_size  
       else:
         self.merge_pooling_features=merge_pooling_features
         

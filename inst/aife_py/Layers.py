@@ -12,19 +12,14 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>
 
-import torch 
-import numpy as np
 import math
-import safetensors
 
-from .Normalizers import get_layer_normalization
-from .Normalizers import identity_layer
-
-from .DistanceFunctions import CosineDistance
+import torch
 
 from .Activations import get_act_fct
-from .CLSUtils import get_SeqLen_from_mask, get_FeatureMask_from_mask
-
+from .CLSUtils import get_FeatureMask_from_mask
+from .DistanceFunctions import CosineDistance
+from .Normalizers import get_layer_normalization, identity_layer
 
 
 # Masking Layer------------------------------------------------------------------
@@ -138,7 +133,7 @@ class pairwise_orthogonal_dense(torch.nn.Module):
         design_matrix = torch.zeros((self.input_size, self.output_size), device=device, dtype=dtype)
         range_start = 0
         residual_counter = 1
-        for j in range(0, self.output_size):
+        for j in range(self.output_size):
             if residual_counter <= self.n_params_residual:
                 range_end = range_start + self.n_params_ratio + 1
                 residual_counter += 1
@@ -258,7 +253,6 @@ class dense_layer_with_mask(torch.nn.Module):
     self.residual_connection=layer_residual_connection(residual_type,self.pad_value)  
 
   def forward(self,x,mask_times):
-    # Pre-layer normalization
     x_norm,mask_times=self.normalization_layer(x,mask_times)
     y=self.dense(x_norm)
     if self.act_fct_name=="SwiGLU":
@@ -559,8 +553,8 @@ class layer_mutiple_n_gram_convolution(torch.nn.Module):
       self.residual_connection = layer_residual_connection(residual_type, self.pad_value) 
     
   def forward(self, x, mask_times):
-      # Pre-layer normalization
-      x_norm, mask_times = self.normalization_layer(x=x, mask_times=mask_times)
+      x_norm, mask_times = self.normalization_layer(x=x, mask_times=mask_times) 
+      
       mask_features = mask_times.unsqueeze(-1)
       
       x_zeros = torch.where(mask_features, 0.0, x_norm)
@@ -930,7 +924,7 @@ class layer_class_mean(torch.nn.Module):
 class layer_protonet_metric(torch.nn.Module):
   def __init__(self,metric_type="Euclidean"):
     super().__init__()
-    self.alpha=torch.nn.Parameter((torch.ones(1)-1e-8))
+    self.alpha=torch.nn.Parameter(torch.ones(1)-1e-8)
     self.metric_type=metric_type
     self.use_euclidean = (metric_type == "Euclidean")
   def forward(self,x,prototypes):
