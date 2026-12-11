@@ -45,24 +45,41 @@ TEFeatureExtractor <- R6::R6Class(
     #' @param name `r get_param_doc_desc("name")`
     #' @param label `r get_param_doc_desc("label")`
     #' @param text_embeddings `r get_param_doc_desc("text_embeddings")`
+    #' @param vae `r get_param_doc_desc("vae")`
+    #' @param add_residual `r get_param_doc_desc("add_residual")`
     #' @param features `r get_param_doc_desc("features")`
-    #' @param features `r get_param_doc_desc("times")`
     #' @param te_n_layers `r get_param_doc_desc("te_n_layers")`
-    #' @param method `r get_param_doc_desc("method")`
+    #' @param fe_type `r get_param_doc_desc("fe_type")`
+    #' @param fe_act_fct `r get_param_doc_desc("fe_act_fct")`
+    #' @param fe_normalization `r get_param_doc_desc("fe_normalization")`
+    #' @param encoder_dropout `r get_param_doc_desc("encoder_dropout")`
+    #' @param encoder_attention `r get_param_doc_desc("encoder_attention")`
+    #' @param encoder_attention_heads `r get_param_doc_desc("encoder_attention_heads")`
+    #' @param decoder_dropout `r get_param_doc_desc("decoder_dropout")`
+    #' @param decoder_share_weights `r get_param_doc_desc("decoder_share_weights")`
+    #' @param decoder_linear `r get_param_doc_desc("decoder_linear")`
     #' @param orthogonal_method `r get_param_doc_desc("orthogonal_method")`
     #' @param noise_factor `r get_param_doc_desc("noise_factor")`
     #' @note `features` refers to the number of features for the compressed text embeddings.
-    #' @note `times` refers to the number of times for the compressed text embeddings. Only relevant
     #' if `method="DenseTimes".`
     #' @return Returns an object of class [TEFeatureExtractor] which is ready for training.
     configure = function(name = NULL,
                          label = NULL,
                          text_embeddings = NULL,
+                         vae=FALSE,
+                         add_residual=TRUE,
+                         encoder_dropout=0.05,
+                         encoder_attention="MultiHead",
+                         encoder_attention_heads=2L,
+                         decoder_dropout=0.05,
+                         decoder_share_weights=TRUE,
+                         decoder_linear=TRUE,
+                         fe_type="Dense",
+                         fe_normalization="LayerNorm",
+                         fe_act_fct="GELU",
                          features = 128L,
-                         times=2L,
-                         te_n_layers=3,
-                         method = "dense",
-                         orthogonal_method = "matrix_exp",
+                         te_n_layers=3L,
+                         orthogonal_method = "None",
                          noise_factor = 1e-4) {
       tmp_args <- get_called_args(n = 1L)
       private$check_config_for_FALSE()
@@ -111,6 +128,9 @@ TEFeatureExtractor <- R6::R6Class(
     #'
     #' @param data_embeddings `r get_param_doc_desc("data_embeddings")`
     #' @param data_val_size `r get_param_doc_desc("data_val_size")`
+    #' @param fe_loss_type `r get_param_doc_desc("fe_loss_type")`
+    #' @param fe_loss_alpha `r get_param_doc_desc("fe_loss_alpha")`
+    #' @param fe_loss_lambda `r get_param_doc_desc("fe_loss_lambda")`
     #' @param sustain_track `r get_param_doc_desc("sustain_track")`
     #' @param sustain_iso_code `r get_param_doc_desc("sustain_iso_code")`
     #' @param sustain_region `r get_param_doc_desc("sustain_region")`
@@ -132,11 +152,15 @@ TEFeatureExtractor <- R6::R6Class(
     #' @param comp_use `r get_param_doc_desc("comp_use")`
     #' @param comp_mode `r get_param_doc_desc("comp_mode")`
     #' @param ddp_use `r get_param_doc_desc("ddp_use")`
+    #' @param patience `r get_param_doc_desc("patience")`
     #' @note This model requires that the underlying [TextEmbeddingModel] uses `pad_value=0`. If
     #' this condition is not met the pad value is switched before training.
     #' @return Function does not return a value. It changes the object into a trained classifier.
     train = function(data_embeddings = NULL,
                      data_val_size = 0.25,
+                     fe_loss_type="InfoVAE",
+                     fe_loss_alpha=0.0,
+                     fe_loss_lambda=2.0,
                      sustain_track = TRUE,
                      sustain_iso_code = NULL,
                      sustain_region = NULL,
@@ -157,6 +181,7 @@ TEFeatureExtractor <- R6::R6Class(
                      amp = FALSE,
                      comp_use=FALSE,
                      comp_mode="reduce-overhead",
+                     patience=250L,
                      ddp_use=FALSE,
                      drop_last=TRUE) {
       tmp_args <- get_called_args(n = 1L)
@@ -251,11 +276,11 @@ TEFeatureExtractor <- R6::R6Class(
 
       rownames(self$last_training$history$loss) <- c("train", "val")
       for (i in seq_along(self$last_training$history)) {
-        self$last_training$history[[i]] <- replace(
-          x = self$last_training$history[[i]],
-          list = (self$last_training$history[[i]] == -100L),
-          values = NA
-        )
+          self$last_training$history[[i]] <- replace(
+            x = self$last_training$history[[i]],
+            list = (self$last_training$history[[i]] == -100L),
+            values = NA
+          )
       }
 
       self$last_training$history <- list(self$last_training$history)
@@ -292,9 +317,6 @@ TEFeatureExtractor <- R6::R6Class(
       } else {
         private$check_embeddings_object_type(data_embeddings, strict = FALSE)
       }
-
-      # Load Custom Model Scripts
-
 
       # Check number of cases in the data
       single_prediction <- private$check_single_prediction(data_embeddings)
@@ -472,13 +494,13 @@ TEFeatureExtractor <- R6::R6Class(
     #' @param ind_best_model `r get_param_doc_desc("ind_best_model")`
     #' @param text_size `r get_param_doc_desc("text_size")`
     #' @return Returns a plot of class `ggplot` visualizing the training process.
-    plot_training_history = function(x_min = NULL, x_max = NULL, y_min = NULL, y_max = NULL, ind_best_model = TRUE, text_size = 10L) {
+    plot_training_history = function(measure="loss",x_min = NULL, x_max = NULL, y_min = NULL, y_max = NULL, ind_best_model = FALSE,ind_selected_model=TRUE, text_size = 10L) {
       tmp_plot <- super$plot_training_history(
         final_training = TRUE,
         pl_step = NULL,
-        measure = "loss",
+        measure = measure,
         ind_best_model = ind_best_model,
-        ind_selected_model = FALSE,
+        ind_selected_model = ind_selected_model,
         x_min = x_min,
         x_max = x_max,
         y_min = y_min,
@@ -512,12 +534,13 @@ TEFeatureExtractor <- R6::R6Class(
         trace=trace
       )
       embeddings_after=embeddings_after$convert_to_EmbeddedText()
-      after_statistics=embeddings_after$calc_embedding_statistics
+      after_statistics=embeddings_after$calc_embedding_statistics()
       result=rbind(
         unlist(before_statistics$effect_sizes),
         unlist(after_statistics$effect_sizes)
       )
       rownames(result)=c("before","compressed")
+      colnames(result)=names(after_statistics$effect_sizes)
       return(result)
     },
     #--------------------------------------------------------------------------
@@ -547,28 +570,41 @@ TEFeatureExtractor <- R6::R6Class(
     init_model = function() {
       private$check_config_for_TRUE()
 
-  if (private$model_config$method == "Dense") {
-        private$model <- aife$Autoencoder$DenseAutoencoder_with_Mask_PT(
-          features_in = as.integer(private$text_embedding_model["features"]),
-          features_out = as.integer(private$model_config$features),
-          te_n_layers= as.integer(private$model_config$te_n_layers),
-          noise_factor = private$model_config$noise_factor,
-          pad_value = private$text_embedding_model$pad_value,
-          orthogonal_method = private$model_config$orthogonal_method
-        )
-  }  else if(private$model_config$method == "DenseTimes"){
-      private$model <- aife$Autoencoder$DenseAutoencoder_with_Mask_PT_Times(
+  #if (private$model_config$method == "Dense") {
+      private$model <- aife$Autoencoder$DenseAutoencoder_with_Mask_PT(
         features_in = as.integer(private$text_embedding_model["features"]),
         features_out = as.integer(private$model_config$features),
-        time_in = as.integer(private$text_embedding_model["times"]),
-        time_out = as.integer(private$model_config$times),
-        te_n_layers= as.integer(private$model_config$te_n_layers),
+          vae=private$model_config$vae,
+          times=as.integer(private$text_embedding_model["times"]),
+          te_n_layers= as.integer(private$model_config$te_n_layers),
         noise_factor = private$model_config$noise_factor,
+          encoder_dropout=private$model_config$encoder_dropout,
+          add_residual=private$model_config$add_residual,
+          encoder_attention=private$model_config$encoder_attention,
+          encoder_attention_heads=as.integer(private$model_config$encoder_attention_heads),
+          decoder_dropout=private$model_config$decoder_dropout,
+          decoder_share_weights=private$model_config$decoder_share_weights,
+          decoder_linear=private$model_config$decoder_linear,
+          fe_type=private$model_config$fe_type,
+          fe_normalization=private$model_config$fe_normalization,
+          fe_act_fct=private$model_config$fe_act_fct,
         pad_value = private$text_embedding_model$pad_value,
         orthogonal_method = private$model_config$orthogonal_method
       )
+      private$model_config$times= private$model$times_out()
+  #}  else if(private$model_config$method == "DenseTimes"){
+  #    private$model <- aife$Autoencoder$DenseAutoencoder_with_Mask_PT_Times(
+  #      features_in = as.integer(private$text_embedding_model["features"]),
+  #      features_out = as.integer(private$model_config$features),
+  #      time_in = as.integer(private$text_embedding_model["times"]),
+  #      time_out = as.integer(private$model_config$times),
+  #      te_n_layers= as.integer(private$model_config$te_n_layers),
+  #      noise_factor = private$model_config$noise_factor,
+  #      pad_value = private$text_embedding_model$pad_value,
+  #      orthogonal_method = private$model_config$orthogonal_method
+   #   )
 
-    }
+    #}
     },
     #--------------------------------------------------------------------------
     generate_model_id = function(name) {
@@ -580,24 +616,28 @@ TEFeatureExtractor <- R6::R6Class(
     },
     #--------------------------------------------------------------------------
     create_trainer_manager=function(train_data = NULL,
-                                    val_data = NULL,
-                                    test_data = NULL,
-                                    reset_model = FALSE,
-                                    use_callback = TRUE,
-                                    log_dir = NULL,
+                                      val_data = NULL,
+                                      test_data = NULL,
+                                      reset_model = FALSE,
+                                      use_callback = TRUE,
+                                      log_dir = NULL,
                                     class_weights= NULL,
-                                    log_write_interval = 10L,
-                                    log_top_value = NULL,
-                                    log_top_total = NULL,
+                                      log_write_interval = 10L,
+                                      log_top_value = NULL,
+                                      log_top_total = NULL,
                                     log_top_message = NULL){
 
       #Model args
       train_args=list(
         model = private$model,
         optimizer_method = self$last_training$config$optimizer,
+        pad_value=private$text_embedding_model$pad_value,
+        fe_loss_type=self$last_training$config$fe_loss_type,
+        fe_loss_alpha=self$last_training$config$fe_loss_alpha,
+        fe_loss_lambda=self$last_training$config$fe_loss_lambda,
         features=as.integer(private$text_embedding_model["features"]),
         times=as.integer(private$text_embedding_model["times"]),
-        use_amp = self$last_training$config$amp,
+        use_amp=self$last_training$config$amp,
         compile_model=self$last_training$config$comp_use,
         compile_backend=self$last_training$config$comp_backend,
         compile_mode=self$last_training$config$comp_mode,
@@ -606,6 +646,7 @@ TEFeatureExtractor <- R6::R6Class(
         lr_min = self$last_training$config$lr_min,
         scheduler_type = self$last_training$config$lr_scheduler,
         epochs = as.integer(self$last_training$config$epochs),
+        patience=as.integer(self$last_training$config$patience),
         trace = as.integer(self$last_training$config$ml_trace),
         batch_size = as.integer(self$last_training$config$batch_size),
         train_data = train_data,
@@ -617,7 +658,8 @@ TEFeatureExtractor <- R6::R6Class(
         log_write_interval = private$log_config$log_write_interval,
         log_top_value = log_top_value,
         log_top_total = log_top_total,
-        log_top_message = log_top_message
+        log_top_message = log_top_message,
+        drop_last = self$last_training$config$drop_last
       )
 
       trainer_manager=aife$ModelTrainerManager$ModelTrainerManager(
@@ -648,12 +690,12 @@ TEFeatureExtractor <- R6::R6Class(
       )
       return(lr_estimation_results)
     },
-  #----------------------------------------------------------------------------
+    #----------------------------------------------------------------------------
   check_param_combinations=function(){
-    if(private$model_config$method=="Dense"){
+    if(private$model_config$fe_type=="Dense"){
       private$model_config$times=self$get_text_embedding_model()$times
+      }
     }
-  }
   )
 )
 

@@ -12,22 +12,19 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>
 
-
 import torch
 
 
 def create_ordinal_weights(targets):
     n_classes = targets.size(1)
     class_idx = torch.argmax(targets, dim=1).detach()
-    index_matrix = torch.arange(
-        n_classes, dtype=class_idx.dtype, device=class_idx.device
-    )
+    index_matrix = torch.arange(n_classes, dtype=class_idx.dtype, device=class_idx.device)
     weights = torch.abs(index_matrix.unsqueeze(0) - class_idx.unsqueeze(1))
-    weights = weights * weights
-    # n_factors = torch.sum(weights, dim=1, keepdim=True)
-    # weights = weights / n_factors
+    weights=weights*weights
+    #n_factors = torch.sum(weights, dim=1, keepdim=True)
+    #weights = weights / n_factors
     return weights.detach()
-
+    
 
 class focal_loss(torch.nn.Module):
     def __init__(self, class_weights, gamma, scale_level="nominal"):
@@ -35,12 +32,13 @@ class focal_loss(torch.nn.Module):
         self.class_weights = class_weights
         self.gamma = gamma
         self.scale_level = scale_level
-        self.is_ordinal = scale_level == "ordinal"
+        self.is_ordinal = (scale_level == "ordinal")
         self.cross_entropy = torch.nn.CrossEntropyLoss(
-            reduction="none", weight=self.class_weights
+            reduction="none",
+            weight=self.class_weights
         )
         self.softmax = torch.nn.Softmax(dim=1)
-
+  
     def forward(self, prediction, target):
         prob = self.softmax(prediction)
         focal_factor = (1.0 - prob) ** self.gamma
@@ -53,305 +51,805 @@ class focal_loss(torch.nn.Module):
         ce = self.cross_entropy(prediction, target)
         focal = focal_factor * ce + penality
         return focal
-
-
+    
 class multi_way_contrastive_loss(torch.nn.Module):
-    def __init__(self, alpha: float = 0.2, margin: float = 0.5):
+    def __init__(self, alpha=0.2, margin=0.5):
         super().__init__()
         self.alpha = alpha
         self.margin = margin
-
+  
     def forward(self, classes_q, distance_matrix, metric_scale_factor, logits=None):
         K = distance_matrix.shape[1]
         current_margin = metric_scale_factor * self.margin
 
-        c_indikator = torch.nn.functional.one_hot(
-            classes_q.to(torch.int64), num_classes=K
-        )
-
+        c_indikator = torch.nn.functional.one_hot(classes_q.to(torch.int64), num_classes=K)
+        
         l_pull = torch.sum(c_indikator * torch.square(distance_matrix), dim=1)
         l_pull = torch.sum(l_pull, dim=0)
         l_pull = self.alpha * l_pull
-
+        
         margin_distance = torch.clamp(current_margin - distance_matrix, min=0.0)
-
+        
         l_push = torch.sum((1 - c_indikator) * torch.square(margin_distance), dim=1)
         l_push = torch.sum(l_push, dim=0)
         l_push = (1.0 - self.alpha) * l_push
-
+        
         loss = (l_pull + l_push) / K
         return loss
 
-
 class multi_way_contrastive_loss_fc(torch.nn.Module):
-    def __init__(
-        self, alpha=0.2, margin=0.5, class_weights=None, gamma=2, scale_level="nominal"
-    ):
-        super().__init__()
-        self.alpha = alpha
-        self.margin = margin
-        self.class_weights = class_weights
-        self.gamma = gamma
-
-        self.mw_contrastive_loss = multi_way_contrastive_loss(
-            alpha=self.alpha, margin=self.margin
-        )
-        self.focal_loss = focal_loss(
-            class_weights=self.class_weights, gamma=self.gamma, scale_level=scale_level
-        )
-
-    def forward(self, classes_q, distance_matrix, metric_scale_factor, logits):
-        loss_mw = self.mw_contrastive_loss(
-            classes_q=classes_q,
-            distance_matrix=distance_matrix,
-            metric_scale_factor=metric_scale_factor,
-        )
-        target_focal = torch.nn.functional.one_hot(
-            classes_q.long(), num_classes=distance_matrix.size(1)
-        )
-        loss_fc = self.focal_loss(prediction=logits, target=target_focal.float()).mean()
-        loss = (loss_mw + loss_fc) / 2
-        return loss
-
-
+  def __init__(self,alpha=0.2,margin=0.5,class_weights=None,gamma=2,scale_level="nominal"):
+    super().__init__()
+    self.alpha=alpha
+    self.margin=margin
+    self.class_weights=class_weights
+    self.gamma=gamma
+    
+    self.mw_contrastive_loss=multi_way_contrastive_loss(alpha=self.alpha,margin=self.margin)
+    self.focal_loss=focal_loss(class_weights=self.class_weights,gamma=self.gamma,scale_level=scale_level)
+  
+  def forward(self,classes_q,distance_matrix,metric_scale_factor,logits):
+    loss_mw=self.mw_contrastive_loss(
+      classes_q=classes_q,
+      distance_matrix=distance_matrix,
+      metric_scale_factor=metric_scale_factor
+    )
+    target_focal=torch.nn.functional.one_hot(classes_q.long(), num_classes=distance_matrix.size(1))
+    loss_fc=self.focal_loss(
+      prediction=logits,
+      target=target_focal.float()
+    ).mean()
+    loss=(loss_mw+loss_fc)/2
+    return loss
+    
 class focal_loss_pt(torch.nn.Module):
-    def __init__(self, class_weights=None, gamma=2, scale_level="nomial"):
-        super().__init__()
-        self.class_weights = class_weights
-        self.gamma = gamma
-
-        self.focal_loss = focal_loss(
-            class_weights=self.class_weights, gamma=self.gamma, scale_level=scale_level
-        )
-
-    def forward(self, classes_q, distance_matrix, metric_scale_factor, logits):
-        target_focal = torch.nn.functional.one_hot(
-            classes_q.long(), num_classes=distance_matrix.size(1)
-        )
-        loss = self.focal_loss(prediction=logits, target=target_focal.float()).mean()
-        return loss
-
+  def __init__(self,class_weights=None,gamma=2,scale_level="nomial"):
+    super().__init__()
+    self.class_weights=class_weights
+    self.gamma=gamma
+    
+    self.focal_loss=focal_loss(class_weights=self.class_weights,gamma=self.gamma,scale_level=scale_level)
+  
+  def forward(self,classes_q,distance_matrix,metric_scale_factor,logits):
+    target_focal=torch.nn.functional.one_hot(classes_q.long(), num_classes=distance_matrix.size(1))
+    loss=self.focal_loss(
+      prediction=logits,
+      target=target_focal.float()
+    ).mean()
+    return loss
 
 class aem_loss(torch.nn.Module):
     def __init__(self, eps=1e-6):
         super().__init__()
         self.activation = torch.nn.Softmax(dim=1)
         self.eps = eps
-
+    
     def forward(self, prediction, target):
         n_classes = target.shape[1]
         batch_size = target.shape[0]
 
-        prob = self.activation(prediction)  # (B, n_classes)
-
+        prob = self.activation(prediction) # (B, n_classes)
+        
         prob_confusion_matrix = torch.sum(
-            torch.bmm(target.unsqueeze(2), prob.unsqueeze(1)), dim=0
+            torch.bmm(target.unsqueeze(2), prob.unsqueeze(1)), 
+            dim=0
         )
-
-        eps_matrix = (
-            torch.eye(
-                n_classes,
-                dtype=prob_confusion_matrix.dtype,
-                device=prob_confusion_matrix.device,
-            )
-            * self.eps
-        )
+        
+        eps_matrix = torch.eye(n_classes, dtype=prob_confusion_matrix.dtype, device=prob_confusion_matrix.device) * self.eps
         prob_confusion_matrix = prob_confusion_matrix + eps_matrix
-
-        diagonal_p = torch.diag(prob_confusion_matrix)
-        true_classes_p = torch.sum(prob_confusion_matrix, dim=1)
-        col_sum_p = torch.sum(prob_confusion_matrix, dim=0)
-
+        
+        diagonal_p = torch.diag(prob_confusion_matrix) 
+        true_classes_p = torch.sum(prob_confusion_matrix, dim=1) 
+        col_sum_p = torch.sum(prob_confusion_matrix, dim=0) 
+        
         avg_iota_p = diagonal_p / (col_sum_p + true_classes_p - diagonal_p)
         avg_iota_p = torch.sum(avg_iota_p) / n_classes
         loss_scalar = 1.0 - avg_iota_p
-
+        
         loss_val = loss_scalar / batch_size
-        avg_iota_p = torch.unsqueeze(loss_val, dim=0).expand(batch_size)
-
+        avg_iota_p = torch.unsqueeze(loss_val,dim=0).expand(batch_size)
+        
         return avg_iota_p
 
-
 class aem_loss_pt(torch.nn.Module):
-    def __init__(self, eps=1e-6):
+  def __init__(self,eps=1e-6):
+    super().__init__()
+    self.aem_loss=aem_loss(eps=eps)
+  
+  def forward(self,classes_q,distance_matrix,metric_scale_factor,logits):
+    targets=torch.nn.functional.one_hot(classes_q.long(), num_classes=distance_matrix.size(1))
+    loss=self.aem_loss(
+      prediction=logits,
+      target=targets.float()
+    ).mean()
+    return loss    
+
+
+class NormalizedMAELoss(torch.nn.Module):
+    def __init__(self, eps=1e-8):
+        """
+        Args:
+            eps (float): Kleiner Wert zur Vermeidung von Division durch Null.
+        """
         super().__init__()
-        self.aem_loss = aem_loss(eps=eps)
+        self.eps = eps
 
-    def forward(self, classes_q, distance_matrix, metric_scale_factor, logits):
-        targets = torch.nn.functional.one_hot(
-            classes_q.long(), num_classes=distance_matrix.size(1)
+    def _compute_variance_per_feature(self, targets, mask_expanded, divisor_stat):
+        """
+        Berechnet die empirische Varianz separat für jedes Feature (F) 
+        unter Berücksichtigung der validen (nicht-gepaddeten) Tokens.
+        """
+        # Summe pro Feature über die Batch- (B) und Zeitdimension (T) -> Shape: (F,)
+        targets_masked = targets * mask_expanded
+        sum_targets_per_feature = torch.sum(targets_masked, dim=(0, 1))
+        
+        F = targets.size(-1)
+        target_mean_per_feature = (sum_targets_per_feature / divisor_stat).view(1, 1, F)
+        
+        # Quadratische Abweichung berechnen und maskieren
+        diff_squared = ((targets - target_mean_per_feature) * mask_expanded) ** 2
+        sum_diff_squared_per_feature = torch.sum(diff_squared, dim=(0, 1))
+        
+        # Lokale Batch-Varianz pro Feature -> Shape: (F,)
+        variance_per_feature = sum_diff_squared_per_feature / divisor_stat
+        return variance_per_feature.view(1, 1, F)
+
+    def forward(self, predictions, targets, mask):
+        # inputs: (B, T, F) - Shapes müssen bei CUDA Graphs statisch sein
+        B, T, F = targets.size()
+        
+        # 1. Maskierungslogik (Invertieren: True -> 0.0, False -> 1.0)
+        if mask.dim() == 2:
+            mask = mask.unsqueeze(-1)
+            
+        mask_expanded = torch.where(mask, 0.0, 1.0).detach()  # Shape: (B, T, 1)
+        
+        # Valide Anzahl an Tokens ermitteln
+        num_valid_tokens = torch.sum(mask_expanded)
+        divisor_stat = torch.clamp(num_valid_tokens, min=self.eps)
+        
+        # 2. Ausgelagerte Berechnung der reinen Feature-Varianz auf dem Batch
+        target_variance_broadcast = self._compute_variance_per_feature(
+            targets, mask_expanded, divisor_stat
         )
-        loss = self.aem_loss(prediction=logits, target=targets.float()).mean()
-        return loss
+        
+        # 3. Echter MAE Fehler (Zähler für NMAE)
+        error = torch.abs(predictions - targets)
+        
+        # 4. Fehler durch die feature-spezifische Varianz teilen
+        nmae = error / torch.sqrt(target_variance_broadcast.detach() + self.eps)
+        
+        # 5. Maske anwenden (Gepaddete Elemente auf 0.0 setzen)
+        nmae_masked = nmae * mask_expanded
+        
+        # 6. Mean-Reduction ohne CPU-GPU-Synchronisation (CUDA-Graph safe)
+        num_valid_elements = num_valid_tokens * F
+        divisor_loss = torch.clamp(num_valid_elements, min=self.eps)
+        
+        # Finaler mittlerer Loss
+        return torch.sum(nmae_masked) / divisor_loss
 
 
-def calc_Correlation(x):
-    batch_size, times, features = x.shape
-    x_flat = x.reshape(batch_size * times, features)  # (B*T,F)
-    valid_mask = (torch.sum(x_flat, dim=1, keepdim=True) != 0).to(
-        x_flat.dtype
-    )  # (B*T,1)
-    n_cases = torch.sum(valid_mask)  # ()
-    sum_x = torch.sum(x_flat, dim=0, keepdim=True)  # (1,F)
-    mean_x = sum_x / n_cases
-    x_centered = (x_flat - mean_x) * valid_mask
-    cov_matrix = torch.mm(x_centered.transpose(0, 1), x_centered) / (n_cases - 1)
 
-    std_dev = torch.sqrt(torch.diag(cov_matrix))
-    std_matrix = torch.outer(std_dev, std_dev) + 1e-8
-    corr_matrix = cov_matrix / std_matrix
 
-    corr_squared = torch.square(corr_matrix)
-    total_sum = torch.sum(corr_squared) - torch.sum(
-        torch.diag(corr_squared, diagonal=0)
-    )
-    valid_mask_final = (n_cases > 1).to(x.dtype)
-    cov_sum = total_sum * valid_mask_final / features
-    return cov_sum
+
+class MaskedFeatureDeCorrelationLoss(torch.nn.Module):
+    def __init__(self, eps=1e-8):
+        super().__init__()
+        self.eps = eps
+
+    def forward(self, x, mask):
+        """
+        Args:
+            x: Tensor der Form [B, T, F]
+            mask: Tensor der Form [B, T, 1] oder [B, T] (True = Padding, False = Gültig)
+        """
+        # x-Shape erwartet: [B, T, F]
+        b, t, f = x.size()
+
+        # Sicherstellen, dass die Maske das Shape [B, T, 1] für Broad-Casting hat
+        if mask.dim() == 2:
+            mask = mask.unsqueeze(-1)
+
+        # Invertieren: True (1.0) für valide Schritte, False (0.0) für gepaddete Schritte
+        valid_mask = (~mask).float()  # [B, T, 1]
+
+        # Anzahl valider Zeitschritte über alle Batches hinweg
+        num_valid_elements = valid_mask.sum()  # Skalar (Anzahl der validen B,T Kombinationen)
+
+        # 2. Maskierte Features zentrieren (Mittelwert abziehen)
+        x_masked = x * valid_mask
+        # Berechne den Mittelwert pro Feature über die Dimensionen B und T
+        mean = x_masked.sum(dim=(0, 1), keepdim=True) / (num_valid_elements + self.eps)  # [1, 1, F]
+        
+        # Zentrieren und Padding-Elemente wieder auf 0 setzen
+        x_centered = (x - mean) * valid_mask  # [B, T, F]
+
+        # 3. Features flachklopfen zu [B*T, F] für effiziente Matrixalgebra
+        x_flat = x_centered.view(b * t, f)
+
+        # Kreuzprodukt-Matrix berechnen: [F, B*T] x [B*T, F] -> [F, F]
+        # Das entspricht der unskalierten Kovarianzmatrix über alle validen Zeitschritte
+        covariance_matrix = torch.matmul(x_flat.t(), x_flat) / (num_valid_elements + self.eps)
+
+        # 4. Standardabweichung für die Normalisierung (Kovarianz -> Korrelation)
+        # Extrahiere die Diagonale (Varianz pro Feature)
+        variance = torch.diagonal(covariance_matrix)  # [F]
+        std = torch.sqrt(variance + self.eps)  # [F]
+
+        # Erzeuge eine Normalisierungsmatrix über das äußere Produkt der Standardabweichungen
+        std_matrix = torch.outer(std, std)  # [F, F]
+
+        # Korrelationsmatrix berechnen (Werte liegen zwischen -1 und 1)
+        correlation_matrix = covariance_matrix / (std_matrix + self.eps)
+
+        # 5. Loss berechnen: Reduziere die Off-Diagonal-Elemente gegen 0
+        # Wir quadrieren die Matrixelemente, um sowohl positive als auch negative Korrelationen zu bestrafen
+        loss_matrix = correlation_matrix ** 2
+
+        # Erzeuge eine Identitätsmatrix, um die Diagonale zu ignorieren
+        identity = torch.eye(f, device=x.device, dtype=x.dtype)
+        
+        # Maskiere die Diagonale aus, sodass nur die Kreuzkorrelationen übrig bleiben
+        off_diagonal_loss = loss_matrix * (1.0 - identity)
+
+        # Der finale Loss ist der Mittelwert aller Off-Diagonal-Fehler
+        # f * (f - 1) ist die exakte Anzahl der Nicht-Diagonalelemente
+        total_loss = off_diagonal_loss.sum() / torch.clamp(torch.tensor(f * (f - 1), device=x.device, dtype=x.dtype), min=1.0)
+
+        return total_loss
+
+class InfoVAEIndividualKLLoss(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+
+    def forward(self, mu: torch.Tensor, logvar: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        """
+        Args:
+            mu, logvar: Form [Batch, SeqLen, Latent_Dim] (Unter AMP meist Float16/BFloat16)
+            mask: Form [Batch, SeqLen, 1] (True = Padding)
+        """
+        # AMP für den mathematisch kritischen Teil deaktivieren, um FP32-Präzision zu erzwingen
+        with torch.amp.autocast(device_type=mu.device.type, enabled=False):
+            # 1. UPCAST NACH FP32: Verhindert sofortige Overflows bei exp() und mu**2
+            mu_f32 = mu.float()
+            logvar_f32 = logvar.float()
+            
+            # 2. SAFETY CLAMP: Begrenzt extreme logvar-Werte nach oben (schützt exp() vor INF/NaN)
+            # log(50000) ist ca. 10.82. Das hält torch.exp() sicher unter der FP16-Grenze von 65504
+            logvar_clipped = torch.clamp(logvar_f32, max=10.5)
+            
+            # Gauß-KL-Divergenz stabil in FP32 berechnen
+            # Summe über die Latent_Dim (letzte Dimension -> dim=-1)
+            kld = -0.5 * torch.sum(1.0 + logvar_clipped - mu_f32 ** 2 - torch.exp(logvar_clipped), dim=-1)
+            
+            # Maske von [B, T, 1] auf [B, T] bringen
+            active_steps = ~mask.squeeze(-1)
+            kld_masked = kld * active_steps.to(kld.dtype)
+            
+            # Mitteln über alle validen Zeitschritte
+            n_valid_steps = active_steps.sum()
+            
+            # Falls der gesamte Batch nur aus Padding besteht
+            if n_valid_steps == 0:
+                return torch.tensor(0.0, device=mu.device, dtype=mu.dtype, requires_grad=True)
+                
+            kld_mean = kld_masked.sum() / n_valid_steps
+            
+            # InfoVAE-spezifische Gewichtung anwenden
+            loss_val =  kld_mean
+            
+        # 3. DOWNCAST: Zurückkonvertieren in den ursprünglichen AMP-Datentyp (z.B. FP16 oder BF16)
+        return loss_val.to(mu.dtype)
+
+
+
+class InfoVAEAggregatedMMDLoss_back_up(torch.nn.Module):
+    def __init__(self, alpha: float, lambd: float):
+        super().__init__()
+        self.alpha = alpha
+        self.lambd = lambd
+
+    def _compute_pairwise_distances(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        """Berechnet paarweise quadrierte euklidische Distanzen: ||x_i - y_j||^2"""
+        x_norm = torch.sum(x ** 2, dim=-1, keepdim=True)
+        y_norm = torch.sum(y ** 2, dim=-1, keepdim=True)
+        cross_term = torch.matmul(x, y.transpose(-2, -1))
+        
+        # Absichern gegen minimale numerische Rundungsfehler unter 0.0
+        distances = x_norm + y_norm.transpose(-2, -1) - 2.0 * cross_term
+        return torch.clamp(distances, min=0.0)
+
+    def _rbf_kernel_with_median_heuristic(self, x: torch.Tensor, y: torch.Tensor, z_combined: torch.Tensor) -> torch.Tensor:
+        """Berechnet den RBF-Kernel unter Verwendung der Median-Distanz."""
+        pairwise_distances = self._compute_pairwise_distances(x, y)
+        
+        # Median-Heuristik auf Basis der kombinierten Stichproben bestimmen
+        # Wir berechnen dafür alle paarweisen Abstände der kombinierten Datenpunkte
+        with torch.no_grad():
+            combined_distances = self._compute_pairwise_distances(z_combined, z_combined)
+            # Der Median benötigt einen flachen Tensor
+            median_distance = torch.median(combined_distances.view(-1))
+            
+            # Absichern, falls alle Punkte identisch sind (Median wäre 0.0)
+            bandwidth = torch.clamp(median_distance, min=1e-6)
+            bandwidth=float(x.size(1)/2)
+            
+        # RBF-Formel: exp(-||x - y||^2 / (2 * sigma^2))
+        # In der klassischen Median-Heuristik entspricht die ermittelte Median-Distanz direkt (2 * sigma^2)
+        return torch.exp(-pairwise_distances / bandwidth)
+
+    def forward(self, z: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        """
+        Args:
+            z: Form [Batch, SeqLen, Latent_Dim]
+            mask: Form [Batch, SeqLen, 1] (True = Padding)
+        """
+        latent_dim = z.size(-1)
+        
+        # Filtert Padding-Vektoren via flacher Maske heraus
+        active_indices = ~mask.flatten()
+        z_flat = z.view(-1, latent_dim)
+        z_valid = z_flat[active_indices]
+        
+        # Falls der gesamte Batch nur aus Padding besteht
+        if z_valid.size(0) == 0:
+            return torch.tensor(0.0, device=z.device, requires_grad=True)
+
+        # Generiert Prior-Samples mit purem torch.randn
+        prior_samples = torch.randn(z_valid.shape, device=z.device, dtype=z.dtype)
+
+        # Kombinierte Stichprobe für eine repräsentative Median-Schätzung erzeugen
+        z_combined = torch.cat([z_valid, prior_samples], dim=0)
+
+        # Matrizen über RBF-Kernel mit dynamischer Bandbreite berechnen
+        k_zz = self._rbf_kernel_with_median_heuristic(z_valid, z_valid, z_combined)
+        k_pp = self._rbf_kernel_with_median_heuristic(prior_samples, prior_samples, z_combined)
+        k_zp = self._rbf_kernel_with_median_heuristic(z_valid, prior_samples, z_combined)
+
+        # Standard MMD-Wert berechnen
+        mmd = k_zz.mean() + k_pp.mean() - 2.0 * k_zp.mean()
+        
+        # Gewichtung laut InfoVAE-Formel anwenden
+        weight = self.alpha + self.lambd - 1.0
+        return weight * mmd
+
+class InfoVAEAggregatedMMDLoss(torch.nn.Module):
+    def __init__(self, kernel_type: str = 'gaussian', kernel_scales: list = None):
+        super().__init__()
+        self.kernel_type = kernel_type.lower()
+        
+        if self.kernel_type not in ['gaussian', 'cosine']:
+            raise ValueError("Ungültiger kernel_type. Erlaubt sind 'gaussian' oder 'cosine'.")
+        
+        # Geometrische Skalen (wird nur für den Gauß-Kernel benötigt)
+        self.kernel_scales = kernel_scales if kernel_scales is not None else [0.005,0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0,32.0,64.0,128.0]
+
+    def _compute_pairwise_distances(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        """Berechnet paarweise quadrierte euklidische Distanzen in FP32."""
+        x = x.float()
+        y = y.float()
+        
+        x_norm = torch.sum(x ** 2, dim=-1, keepdim=True)
+        y_norm = torch.sum(y ** 2, dim=-1, keepdim=True)
+        cross_term = torch.matmul(x, y.transpose(-2, -1))
+        
+        distances = x_norm + y_norm.transpose(-2, -1) - 2.0 * cross_term
+        return torch.clamp(distances, min=1e-6)
+
+    def _multi_scale_rbf_kernel(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        """Berechnet den Multi-Scale RBF-Kernel stabil in FP32."""
+        pairwise_distances = self._compute_pairwise_distances(x, y)
+        
+        latent_dim = x.size(-1)
+        base_bandwidth = float(latent_dim)
+        base_bandwidth = max(base_bandwidth, 1e-6)
+
+        kernel_val = 0.0
+        for scale in self.kernel_scales:
+            current_bandwidth = base_bandwidth * scale
+            kernel_val += torch.exp(-pairwise_distances / current_bandwidth)
+            
+        return kernel_val / len(self.kernel_scales)
+
+    def _cosine_kernel(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        """Berechnet die paarweise Cosine-Ähnlichkeit stabil in FP32."""
+        x = x.float()
+        y = y.float()
+        
+        # L2-Normen berechnen (mit Epsilon gegen Division durch Null)
+        x_norm = torch.norm(x, p=2, dim=-1, keepdim=True)
+        y_norm = torch.norm(y, p=2, dim=-1, keepdim=True)
+        
+        x_normalized = x / torch.clamp(x_norm, min=1e-6)
+        y_normalized = y / torch.clamp(y_norm, min=1e-6)
+        
+        # Paarweises Skalarprodukt (Ergebnis im Bereich [-1, 1])
+        cosine_sim = torch.matmul(x_normalized, y_normalized.transpose(-2, -1))
+        
+        # Optional, aber empfohlen für MMD: Shiften in den Bereich, 
+        # damit minimale Ähnlichkeit nicht negativ in den Schätzer einfließt.
+        return cosine_sim + 1.0
+
+    def forward(self, z: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        """
+        Args:
+            z: Form [Batch, SeqLen, Latent_Dim] (Latent_Dim von 32 bis zu 256)
+            mask: Form [Batch, SeqLen, 1] (True = Padding)
+        """
+        latent_dim = z.size(-1)
+        
+        # Filtert Padding-Vektoren via flacher Maske heraus
+        active_indices = ~mask.flatten()
+        z_flat = z.view(-1, latent_dim)
+        z_valid = z_flat[active_indices]
+        
+        n_samples = z_valid.size(0)
+        
+        # Falls der gesamte Batch nur aus Padding besteht
+        if n_samples == 0:
+            return torch.tensor(0.0, device=z.device, dtype=z.dtype, requires_grad=True)
+
+        # Generiert Prior-Samples mit Oversampling zur Reduzierung des stochastischen Rauschens
+        prior_multiplier = 1
+        prior_samples = torch.randn(n_samples * prior_multiplier, latent_dim, device=z.device, dtype=z.dtype)
+
+        # AMP (Autocast) für den Kernel-Block explizit deaktivieren (Stabilität für Mixed Precision)
+        with torch.amp.autocast(device_type=z.device.type, enabled=False):
+            # Dynamische Auswahl des Kernels basierend auf init-Konfiguration
+            if self.kernel_type == 'gaussian':
+                kernel_fn = self._multi_scale_rbf_kernel
+            else:
+                kernel_fn = self._cosine_kernel
+
+            k_zz = kernel_fn(z_valid, z_valid)
+            k_pp = kernel_fn(prior_samples, prior_samples)
+            k_zp = kernel_fn(z_valid, prior_samples)
+
+            # STRIKT UNBIASED SCHÄTZER: Diagonale wird komplett ausgeschlossen
+            if n_samples > 1:
+                k_zz_mean = (k_zz.sum() - torch.diag(k_zz).sum()) / (n_samples * (n_samples - 1))
+            else:
+                k_zz_mean = k_zz.mean()
+
+            n_prior = prior_samples.size(0)
+            k_pp_mean = (k_pp.sum() - torch.diag(k_pp).sum()) / (n_prior * (n_prior - 1))
+            k_zp_mean = k_zp.mean()
+
+            # Mathematische Differenz berechnen
+            mmd = k_zz_mean + k_pp_mean - 2.0 * k_zp_mean
+
+            # CLAMP: Verhindert negative Werte bei dichten Clustern
+            mmd = torch.clamp(mmd, min=0.0)
+
+        # Zurückkonvertieren in den ursprünglichen AMP-Datentyp
+        return mmd.to(z.dtype)
+
+
+
+
+
+
 
 
 class calc_IsoScore(torch.nn.Module):
-    def __init__(self, batch_size: int, times: int, features: int, eps: float = 1e-8):
+    def __init__(self, eps: float = 1e-8):
         super().__init__()
         self.eps = eps
-        self.m_fixed = float(batch_size * times)
-        self.n_fixed = float(features)
-
-        self.register_buffer("ones_n", torch.ones(features))
-        self.register_buffer(
-            "sqrt_n", torch.sqrt(torch.tensor(features, dtype=torch.float32))
-        )
-
-        denom_val = torch.sqrt(
-            2 * (self.n_fixed - torch.sqrt(torch.tensor(self.n_fixed)))
-        )
-        self.denominator_delta = denom_val if denom_val > eps else 1.0
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # x: (B,T,F)
-        # x_flat (B*T,F)
-        x_flat = x.reshape(-1, int(self.n_fixed))
-        # Check for padded tokens
-        valid_mask = (torch.sum(torch.abs(x_flat), dim=1, keepdim=True) != 0).to(
-            x_flat.dtype
-        )
+        # Da x (B, T, F) statisch ist, sind auch diese Werte zur Compile-Zeit konstant
+        features = x.shape[-1]
+        n_fixed = float(features)
+        
+        # 1. x auffalten zu (B*T, F)
+        x_flat = x.reshape(-1, features)
+        
+        # 2. Maskierung (rein mathematisch, keine dynamic shapes)
+        valid_mask = (torch.sum(torch.abs(x_flat), dim=1, keepdim=True) != 0).to(x_flat.dtype)
         x_selected = x_flat * valid_mask
-        # Number of relevant cases
+        
         m_valid = torch.sum(valid_mask)
         m_minus_1 = torch.clamp(m_valid - 1.0, min=self.eps)
-        # Center data
+        
         x_sum = torch.sum(x_selected, dim=0, keepdim=True)
         x_mean = x_sum / torch.clamp(m_valid, min=self.eps)
         x_centered = (x_selected - x_mean) * valid_mask
+        
+        # 3. SVD liefert bei statischem Input eine exakt vorhersagbare Anzahl an Singulärwerten
+        S = torch.linalg.svdvals(x_centered)
+        
+        # WICHTIG FÜR CUDA GRAPH: Keine Slicing-Zuweisung wie `Sigma_D[:num_elements] = ...`!
+        # Da die Dimensionen von S und features feststehen, berechnen wir Sigma_D direkt 
+        # und füllen (padden) es, falls S kleiner als features ist, rein mathematisch auf.
+        Sigma_D_raw = (S ** 2) / m_minus_1
+        
+        # Sicherstellen, dass Sigma_D exakt die Länge 'features' hat
+        if Sigma_D_raw.shape[0] < features:
+            # Kommt vor, wenn B*T < F ist. Wir padden statisch mit Nullen.
+            padding = torch.zeros(features - Sigma_D_raw.shape[0], device=x.device, dtype=x.dtype)
+            Sigma_D = torch.cat([Sigma_D_raw, padding], dim=0)
+        else:
+            # Falls S größer oder gleich features ist, schneiden wir statisch ab
+            Sigma_D = Sigma_D_raw[:features]
 
-        # Step 3 diagonal of the covariance matrix of x_pca
-        # returns min(M, N) values.
-        _, S, _ = torch.linalg.svd(x_centered, full_matrices=False)
-        # Fill with zeros to get a static shape
-        Sigma_D = torch.zeros(int(self.n_fixed), device=x.device, dtype=x.dtype)
-        num_svd_elements = S.shape[0]
-        Sigma_D[:num_svd_elements] = (S**2) / m_minus_1
-
-        # Step 4
+        # 4. Normierung
         norm_Sigma_D = torch.linalg.vector_norm(Sigma_D)
         is_norm_zero = norm_Sigma_D < self.eps
-        safe_norm = torch.where(
-            is_norm_zero,
-            torch.tensor(1.0, device=x.device, dtype=x.dtype),
-            norm_Sigma_D,
+        safe_norm = torch.where(is_norm_zero, torch.tensor(1.0, device=x.device, dtype=x.dtype), norm_Sigma_D)
+        
+        ones_n = torch.ones(features, device=x.device, dtype=x.dtype)
+        sqrt_n = torch.sqrt(torch.tensor(n_fixed, device=x.device, dtype=x.dtype))
+        Sigma_D_hat = (sqrt_n * Sigma_D) / safe_norm
+
+        # 5. Isotropy Defect
+        denom_val = torch.sqrt(2 * (n_fixed - torch.sqrt(torch.tensor(n_fixed, device=x.device, dtype=x.dtype))))
+        denominator_delta = torch.where(denom_val > self.eps, denom_val, torch.tensor(1.0, device=x.device, dtype=x.dtype))
+        
+        diff_norm = torch.linalg.vector_norm(Sigma_D_hat - ones_n)
+        delta_x = diff_norm / denominator_delta
+
+        # 6. Occupation
+        numerator_phi = n_fixed - (delta_x ** 2) * (n_fixed - sqrt_n)
+        phi_x = (numerator_phi ** 2) / (n_fixed ** 2)
+
+        # 7. Transformation
+        denom_iota = torch.tensor(n_fixed - 1.0, device=x.device, dtype=x.dtype)
+        denom_iota = torch.where(denom_iota < 1.0, torch.tensor(1.0, device=x.device, dtype=x.dtype), denom_iota)
+        iota_x = (n_fixed * phi_x - 1.0) / denom_iota
+        
+        # 8. Finale Verzweigung (komplett in Tensor-Operationen ohne Python-if)
+        final_score = torch.where(is_norm_zero, torch.tensor(0.0, device=x.device, dtype=x.dtype), iota_x)
+        final_score_clamped = torch.clamp(final_score, 0.0, 1.0)
+        
+        # Falls n_fixed <= 1, gib 1.0 zurück
+        return torch.where(
+            torch.tensor(n_fixed <= 1.0, device=x.device), 
+            torch.tensor(1.0, device=x.device, dtype=x.dtype), 
+            final_score_clamped
         )
-        Sigma_D_hat = (self.sqrt_n * Sigma_D) / safe_norm
 
-        # step 5 isotropy defect
-        diff_norm = torch.linalg.vector_norm(Sigma_D_hat - self.ones_n)
-        delta_x = diff_norm / self.denominator_delta
+class OriginEuclideanDistanceLoss(torch.nn.Module):
+    def __init__(self, weight: float = 1.0):
+        """
+        Args:
+            weight: Gewichtung für das Matching der euklidischen Distanzrelationen.
+        """
+        super().__init__()
+        self.weight = weight
 
-        # step 6 occupation
-        numerator_phi = self.n_fixed - (delta_x**2) * (self.n_fixed - self.sqrt_n)
-        phi_x = (numerator_phi**2) / (self.n_fixed**2)
+    def _compute_origin_euclidean(self, x: torch.Tensor) -> torch.Tensor:
+        """Berechnet den euklidischen Abstand jedes Punktes zum Ursprung (Norm)."""
+        return torch.sqrt(torch.clamp(torch.sum(x ** 2, dim=-1), min=1e-6))
 
-        # step 7 transformation
-        iota_x = (self.n_fixed * phi_x - 1.0) / torch.clamp(
-            torch.tensor(self.n_fixed - 1.0, device=x.device), min=1.0
-        )
+    def forward(self, latent_space: torch.Tensor, target: torch.Tensor, mask_latent: torch.Tensor, mask_target: torch.Tensor) -> torch.Tensor:
+        # 1. Dimensionen prüfen und ggf. über die Zeitdimension (dim=1) mitteln
+        if latent_space.shape != target.shape:
+            latent_zeroed = latent_space * (~mask_latent).float()
+            counts_latent = torch.clamp((~mask_latent).float().sum(dim=1, keepdim=True), min=1.0)
+            latent_space = latent_zeroed.sum(dim=1) / counts_latent.squeeze(-1)
 
-        # finalization
-        final_score = torch.where(is_norm_zero, 0.0, iota_x)
+            target_zeroed = target * (~mask_target).float()
+            counts_target = torch.clamp((~mask_target).float().sum(dim=1, keepdim=True), min=1.0)
+            target = target_zeroed.sum(dim=1) / counts_target.squeeze(-1)
+            
+            latent_space = latent_space.unsqueeze(1)
+            target = target.unsqueeze(1)
 
-        # If n<=1 return 1
-        if self.n_fixed <= 1:
-            return torch.tensor(1.0, device=x.device, dtype=x.dtype)
-        return torch.clamp(final_score, 0.0, 1.0)
+        B, T, F_latent = latent_space.shape
+        N = B * T
+
+        # 2. Flache Masken bestimmen (Ohne Neuzuweisung der Original-Masken)
+        if T == 1:
+            active_latent = torch.ones(N, dtype=torch.bool, device=target.device)
+            active_target = torch.ones(N, dtype=torch.bool, device=target.device)
+        else:
+            active_latent = (~mask_latent).reshape(N)
+            active_target = (~mask_target).reshape(N)
+
+        global_valid_flat = active_latent & active_target
+
+        latent_flat = latent_space.view(N, F_latent)
+        target_flat = target.view(N, target.shape[-1])
+
+        # 3. Rohe Abstände zum Ursprung berechnen (Völlig unnormiert)
+        dist_orig = self._compute_origin_euclidean(target_flat)  # [N]
+        dist_lat = self._compute_origin_euclidean(latent_flat)    # [N]
+
+        # 4. RELATION DER URSPRUNDSABSTÄNDE: Paarweise Verhältnisse via Kreuzprodukt
+        relation_lat = torch.outer(dist_lat, dist_orig)  # d_lat_i * d_orig_j
+        relation_orig = torch.outer(dist_orig, dist_lat) # d_orig_i * d_lat_j
+
+        # 5. Maske für Paarbeziehungen aufbauen (Obere Dreiecksmatrix ohne Diagonale)
+        pairwise_mask = global_valid_flat.unsqueeze(-1) & global_valid_flat.unsqueeze(-2)
+        triu_mask = torch.triu(torch.ones(N, N, dtype=torch.bool, device=target.device), diagonal=1)
+        final_pairwise_mask = pairwise_mask & triu_mask
+        num_pairs = torch.clamp(final_pairwise_mask.sum(), min=1.0)
+
+        # 6. DISTANZ DER RELATIONEN (Robuster L1-Ansatz gegen Oszillationen)
+        distance_of_relations = torch.abs(relation_lat - relation_orig)
+        
+        # KORREKTUR: .squeeze() stellt sicher, dass der Ausgang ein echter 0D-Skalar ist
+        euclidean_loss = (torch.sum(distance_of_relations * final_pairwise_mask.float()) / num_pairs).squeeze()
+        
+        return self.weight * euclidean_loss
+
+class PairwiseCosineDistanceLoss(torch.nn.Module):
+    def __init__(self, weight: float = 1.0, eps: float = 1e-8):
+        """
+        Args:
+            weight: Gewichtung für das Matching der paarweisen Cosine-Distanzen.
+            eps: Numerisches Epsilon zur Vermeidung von Division durch Null.
+        """
+        super().__init__()
+        self.weight = weight
+        self.eps = eps
+
+    def _compute_pairwise_cosine(self, x: torch.Tensor) -> torch.Tensor:
+        """Berechnet paarweise Cosine-Distanzen (1.0 - Cosine-Similarity)."""
+        x_norm = torch.norm(x, p=2, dim=-1, keepdim=True)
+        x_normalized = x / torch.clamp(x_norm, min=self.eps)
+        cosine_sim = torch.matmul(x_normalized, x_normalized.t())
+        return 1.0 - cosine_sim
+
+    def forward(self, latent_space: torch.Tensor, target: torch.Tensor, mask_latent: torch.Tensor, mask_target: torch.Tensor) -> torch.Tensor:
+        # 1. Dimensionen prüfen und ggf. über die Zeitdimension (dim=1) mitteln
+        if latent_space.shape != target.shape:
+            # Maskiertes Mitteln unter Verwendung des originalen Formats [B, T, 1]
+            latent_zeroed = latent_space * (~mask_latent).float()
+            counts_latent = torch.clamp((~mask_latent).float().sum(dim=1, keepdim=True), min=1.0)
+            latent_space = latent_zeroed.sum(dim=1) / counts_latent.squeeze(-1)
+
+            target_zeroed = target * (~mask_target).float()
+            counts_target = torch.clamp((~mask_target).float().sum(dim=1, keepdim=True), min=1.0)
+            target = target_zeroed.sum(dim=1) / counts_target.squeeze(-1)
+            
+            latent_space = latent_space.unsqueeze(1)
+            target = target.unsqueeze(1)
+
+        B, T, F_latent = latent_space.shape
+        N = B * T
+
+        # 2. Flache Masken bestimmen (Keine Neuzuweisung von mask_latent oder mask_target)
+        if T == 1:
+            # Wenn gemittelt wurde, ist die Maske laut Vorgabe immer gültig (True)
+            active_latent = torch.ones(N, dtype=torch.bool, device=target.device)
+            active_target = torch.ones(N, dtype=torch.bool, device=target.device)
+        else:
+            # Wenn T > 1, nutzen wir die originalen Token-Masken direkt flachgeklopft
+            active_latent = (~mask_latent).reshape(N)
+            active_target = (~mask_target).reshape(N)
+
+        global_valid_flat = active_latent & active_target
+
+        latent_flat = latent_space.view(N, F_latent)
+        target_flat = target.view(N, target.shape[-1])
+
+        # Paarmasmaske für die obere Dreiecksmatrix generieren
+        pairwise_mask = global_valid_flat.unsqueeze(-1) & global_valid_flat.unsqueeze(-2)
+        triu_mask = torch.triu(torch.ones(N, N, dtype=torch.bool, device=target.device), diagonal=1)
+        final_pairwise_mask = pairwise_mask & triu_mask
+        num_pairs = torch.clamp(final_pairwise_mask.sum(), min=1.0)
+
+        # Cosine-Distanzen ermitteln
+        dist_orig_cos = self._compute_pairwise_cosine(target_flat)
+        dist_lat_cos = self._compute_pairwise_cosine(latent_flat)
+
+        # Loss berechnen
+        cosine_loss = torch.sum(torch.abs(dist_orig_cos - dist_lat_cos) * final_pairwise_mask.float())/ num_pairs
+        
+        return self.weight * cosine_loss
+
+class LatentScaleRegularizationLoss(torch.nn.Module):
+    def __init__(self, weight: float = 0.1, target_scale: float = 0.5):
+        """
+        Args:
+            weight: Gewichtung für die Regularisierung des latenten Mittelwerts.
+            target_scale: Der Zielwert, gegen den der mittlere euklidische Abstand reguliert wird.
+        """
+        super().__init__()
+        self.weight = weight
+        self.target_scale = target_scale
+
+    def forward(self, latent_space: torch.Tensor, mask_latent: torch.Tensor) -> torch.Tensor:
+        """
+        Args:
+            latent_space: [B, T, F] Garantiert immer 3D.
+            mask_latent: [B, T, 1] oder [B, T]
+        """
+        # 1. Bringt die Maske inline auf [B, T], ohne mask_latent zu verändern
+        current_mask = mask_latent.squeeze(-1) if mask_latent.dim() == 3 else mask_latent
+        valid_weight = (~current_mask).float()  # [B, T]
+        num_tokens = torch.clamp(valid_weight.sum(), min=1.0)
+        
+        # 2. Berechne euklidische Norm für jeden einzelnen Token direkt
+        token_norms = torch.sqrt(torch.clamp(torch.sum(latent_space ** 2, dim=-1), min=1e-6))  # [B, T]
+        
+        # 3. Gewichteter Mittelwert über alle gültigen Token (funktioniert für jedes T)
+        mean_lat_eucl = (token_norms * valid_weight).sum() / num_tokens
+
+        # 4. Quadratischer Fehler gegen die Zielskala (0.5)
+        scale_regularization_loss = (mean_lat_eucl - self.target_scale) ** 2
+        
+        return self.weight * scale_regularization_loss
 
 
 class feature_extractor_loss(torch.nn.Module):
-    def __init__(self, batch_size, features, times):
-        super().__init__()
-        self.mse_loss = torch.nn.MSELoss()
-        self.cov_loss = calc_Correlation
-        self.iso_score = calc_IsoScore(batch_size, features, times)
+  def __init__(self,pad_value,loss_type,alpha,p_lambda,features_in):
+    super().__init__()
+    self.mae_loss=NormalizedMAELoss(eps=1e-8)
+    self.p_lambda=p_lambda
+    self.alpha=alpha
+    if loss_type=="InfoVAELoss":
+      self.is_InfoVAE=True
+      self.is_NMSE=False
+      self.kld=InfoVAEIndividualKLLoss()
+      self.mmd=InfoVAEAggregatedMMDLoss(
+        kernel_type="gaussian"
+        #kernel_type="cosine"
+      )
+    elif loss_type=="MagnitudeDegreeLoss":
+      self.is_InfoVAE=False
+      self.is_NMSE=False
+      self.is_NMSEDeCor=False
+      self.euclidean=OriginEuclideanDistanceLoss(weight=1.0)
+      self.cosine=PairwiseCosineDistanceLoss()
+      self.mean_euc=LatentScaleRegularizationLoss(
+        weight=1.0,
+        target_scale=1.0
+      )
+    elif loss_type=="NMAELoss":
+      self.is_NMSE=True
+      self.is_InfoVAE=False
+      self.is_NMSEDeCor=False
+    elif loss_type=="NMAEDeCorLoss":
+      self.is_NMSEDeCor=True
+      self.is_InfoVAE=False
+      self.is_NMSE=False
+      self.decorrelation=MaskedFeatureDeCorrelationLoss()
 
-    def forward(self, input, target, latent_space):
-        input_n = torch.nn.functional.normalize(
-            input, p=2.0, dim=2, eps=1e-12, out=None
-        )
-        target_n = torch.nn.functional.normalize(
-            target, p=2.0, dim=2, eps=1e-12, out=None
-        )
-        loss = (
-            torch.sqrt(self.mse_loss(input_n, target_n)).mean()
-            + self.cov_loss(latent_space)
-            + (1 - self.iso_score(latent_space))
-        )
-        return loss
+  def forward(self,input,target,latent_space,mu,log_var,mask,mask_latent,beta):
+    loss_mae=self.mae_loss(input,target,mask)
+    if self.is_InfoVAE:
+      loss_kld=self.kld(mu,log_var,mask_latent)
+      loss_mmd=self.mmd(latent_space,mask_latent)
+      loss=loss_mae+((1.0 - self.alpha) *loss_kld+(self.alpha + self.p_lambda - 1.0)*loss_mmd)
+      diagnostic=[loss_mae.detach(),loss_kld.detach(),loss_mmd.detach(),0.0,0.0,0.0,0.0]
+    elif self.is_NMSE:
+      loss=loss_mae
+      diagnostic=[loss_mae.detach(),0.0,0.0,0.0,0.0,0.0,0.0]
+    elif self.is_NMSEDeCor:
+      loss_decor=self.decorrelation(latent_space,mask_latent)
+      loss=loss_mae+loss_decor
+      diagnostic=[loss_mae.detach(),0.0,0.0,0.0,0.0,0.0,loss_decor.detach()]
+    else:
+      loss_magnitude=self.euclidean(latent_space=latent_space, target=target, mask_latent=mask_latent, mask_target=mask)
+      loss_cosine=self.cosine(latent_space=latent_space, target=target, mask_latent=mask_latent, mask_target=mask)
+      loss_scale=self.mean_euc(latent_space=latent_space, mask_latent=mask_latent)
+      loss=loss_mae+self.p_lambda*((1-self.alpha)*loss_magnitude+self.alpha*loss_cosine+loss_scale)
+      diagnostic=[loss_mae.detach(),0.0,0.0,loss_magnitude.detach(),loss_cosine.detach(),loss_scale.detach(),0.0]
+    return loss, diagnostic
 
 
-def get_loss_cls_fct(
-    name: str,
-    class_weights: torch.Tensor,
-):
+def get_loss_cls_fct(name: str, class_weights: torch.Tensor):
     if name == "CrossEntropyLoss":
-        return torch.nn.CrossEntropyLoss(
-            reduction="none",
-            weight=class_weights,
-        )
+        return torch.nn.CrossEntropyLoss(reduction="none", weight=class_weights)
     elif name == "FocalLoss":
-        return focal_loss(
-            gamma=2,
-            class_weights=class_weights,
-            scale_level="nominal",
-        )
+        return focal_loss(gamma=2, class_weights=class_weights, scale_level="nominal")
     elif name == "FocalLossOrdinal":
-        return focal_loss(
-            gamma=2,
-            class_weights=class_weights,
-            scale_level="ordinal",
-        )
+        return focal_loss(gamma=2, class_weights=class_weights, scale_level="ordinal")
     elif name == "AEMLoss":
         return aem_loss(eps=1e-6)
     elif name == "None":
         return None
-    else:
-        raise ValueError(f"Unknown loss class name: {name!r}")
+    raise ValueError(f"Unknown loss class name: {name!r}")
 
 
-def get_loss_cls_pt_fct(
-    name: str,
-    margin: float | None = None,
-    alpha: float | None = None,
-):
+def get_loss_cls_pt_fct(name: str, margin: float | None = None, alpha: float | None = None):
     if name == "FocalLoss":
-        return focal_loss_pt(
-            class_weights=None,
-            gamma=2,
-            scale_level="nominal",
-        )
+        return focal_loss_pt(class_weights=None, gamma=2, scale_level="nominal")
     elif name == "FocalLossOrdinal":
-        return focal_loss_pt(
-            class_weights=None,
-            gamma=2,
-            scale_level="ordinal",
-        )
+        return focal_loss_pt(class_weights=None, gamma=2, scale_level="ordinal")
     elif name == "AEMLoss":
         return aem_loss_pt(eps=1e-6)
     elif name == "None":
@@ -360,25 +858,13 @@ def get_loss_cls_pt_fct(
     if alpha is None or margin is None:
         raise ValueError(
             "margin and alpha cannot be None in case of MultiWayContrastiveLoss, "
-            "MultiWayContrastiveLossFC or MultiWayContrastiveLossFCOrdinal."
+            + "MultiWayContrastiveLossFC or MultiWayContrastiveLossFCOrdinal."
         )
 
     if name == "MultiWayContrastiveLoss":
-        return multi_way_contrastive_loss(
-            alpha=alpha,
-            margin=margin,
-        )
+        return multi_way_contrastive_loss(alpha=alpha, margin=margin)
     elif name == "MultiWayContrastiveLossFC":
-        return multi_way_contrastive_loss_fc(
-            alpha=alpha,
-            margin=margin,
-            scale_level="nominal",
-        )
+        return multi_way_contrastive_loss_fc(alpha=alpha, margin=margin, scale_level="nominal")
     elif name == "MultiWayContrastiveLossFCOrdinal":
-        return multi_way_contrastive_loss_fc(
-            alpha=alpha,
-            margin=margin,
-            scale_level="ordinal",
-        )
-    else:
-        raise ValueError(f"Unknown loss class name: {name!r}")
+        return multi_way_contrastive_loss_fc(alpha=alpha, margin=margin, scale_level="ordinal")
+    raise ValueError(f"Unknown loss class name: {name!r}")

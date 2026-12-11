@@ -362,6 +362,21 @@ get_param_dict <- function() {
   )
 
 
+  param$patience <- list(
+    type = "int",
+    min = 1L,
+    max = Inf,
+    allow_null = FALSE,
+    allowed_values = NULL,
+    desc = "Number of epochs within which a checkpoint must be set. If a new checkpoint
+    is set counter is reseted. If epochs exceeds this number training stops.",
+    gui_box = NULL,
+    gui_label = NULL,
+    default_value = 250L,
+    default_historic = 250L,
+    test_values = c(250L, 512L)
+  )
+
   # Transformer related---------------------------------------------------------
 
   param$tokenizer <- list(
@@ -777,6 +792,11 @@ get_param_dict <- function() {
 
   param$mlp_dropout <- param$hidden_dropout_prob
   param$mlp_dropout$desc <- "Dropout rate for the mlp layer."
+
+  param$encoder_dropout=param$hidden_dropout_prob
+  param$encoder_dropout$desc <- "Dropout rate for the encoder layer."
+  param$decoder_dropout=param$hidden_dropout_prob
+  param$decoder_dropout$desc <- "Dropout rate for the decoder layer."
 
   param$activation_dropout <- list(
     type = "double",
@@ -1287,11 +1307,12 @@ get_param_dict <- function() {
     allow_null = FALSE,
     min = NULL,
     max = NULL,
-    allowed_values = c("None", "Linear", "Cyclic"),
+    allowed_values = c("None", "Linear", "Cyclic","CosineAnnealing"),
     values_desc = list(
       None = "Uses no learning rate scheduler and no warm up phase.",
       Linear = "Decreases the learning rate linear from the maximal value (lr_rate) to its minimum (lr_min).",
-      Cyclic = "Decreases the learning rate for 5 epochs to lr_min. Thereafter the learning rate increases for 5 epochs to lr_rate."
+      Cyclic = "Decreases the learning rate for 5 epochs to lr_min. Thereafter the learning rate increases for 5 epochs to lr_rate.",
+      CosineAnnealing="Decrease of the learning rate following cosine annealing."
     ),
     desc = "Learning rate scheduler. To use a constant learning rate for the whole training set this parameter to 'None'.",
     gui_box = "Learning Rate",
@@ -1517,18 +1538,34 @@ get_param_dict <- function() {
     default_value = 2L,
     test_values = 3L
   )
-  param$method <- list(
+
+  param$fe_type <- list(
     type = "string",
     allow_null = FALSE,
     min = NULL,
     max = NULL,
-    allowed_values = c("Dense","DenseTimes"),
+    allowed_values = c("Dense","Conv"),
     desc = "Method to use for the feature extraction.",
     default_value = "Dense",
     gui_box = "General Settings",
     gui_label = "Method",
     test_values = NULL
   )
+
+  param$add_residual<- list(
+    type = "bool",
+    allow_null = FALSE,
+    min = NULL,
+    max = NULL,
+    allowed_values = NULL,
+    desc = "if `TRUE` a residual connection is atted to every layer.",
+    gui_box = "General Settings",
+    gui_label = "Add Residual",
+    default_value = TRUE,
+    test_values = NULL
+  )
+
+
 
   param$orthogonal_method <- list(
     type = "string",
@@ -1570,6 +1607,93 @@ get_param_dict <- function() {
     gui_label = "Noise Factor",
     test_values = NULL
   )
+
+
+
+  param$fe_loss_type <- list(
+    type = "string",
+    allow_null = FALSE,
+    min = NULL,
+    max = NULL,
+    allowed_values = c("InfoVAELoss", "MagnitudeDegreeLoss","NMAELoss","NMAEDeCorLoss"),
+    desc = "Loss to apply for the extractor.",
+    default_historic = "InfoVAELoss",
+    default_value = "InfoVAELoss",
+    gui_box = "Loss",
+    gui_label = "Loss",
+    test_values = NULL
+  )
+
+  param$fe_loss_alpha <- list(
+    type = "double",
+    allow_null = FALSE,
+    min = 0L,
+    max = 1L,
+    allowed_values = NULL,
+    desc = "Value between 0 and 1. If used in conjunction with InfoVAELoss this values indicates the amount of the Kullback-Leibler.
+    if used with MagnitudeDegreeLoss it determines the weight for focusing on the Magnitude or the Degree.",
+    default_value = 1,
+    gui_box = "Loss",
+    gui_label = "Alpha",
+    test_values = NULL
+  )
+
+  param$fe_loss_lambda <- list(
+    type = "double",
+    allow_null = FALSE,
+    min = 0L,
+    max = Inf,
+    allowed_values = NULL,
+    desc = "If used with InfoVAELoss Value for weighting MMD. If used with MagnitudeDegreeLoss weighting for
+    the sum of Magnitude and Degree.",
+    default_value = 2,
+    gui_box = "Loss",
+    gui_label = "Lambda",
+    test_values = NULL
+  )
+
+  param$decoder_share_weights<- list(
+    type = "bool",
+    allow_null = FALSE,
+    min = NULL,
+    max = NULL,
+    allowed_values = NULL,
+    desc = "if `TRUE` the decoder uses the weights of the encoder layers.",
+    gui_box = "General",
+    gui_label = "Share Weights",
+    default_value = TRUE,
+    test_values = NULL
+  )
+
+  param$vae <- list(
+    type = "bool",
+    allow_null = FALSE,
+    min = NULL,
+    max = NULL,
+    allowed_values = NULL,
+    desc = "`TRUE` for a variational autoencoder. `FALSE` for a classic autoencoder.",
+    default_historic = FALSE,
+    default_value = FALSE,
+    gui_box = "General Settings",
+    gui_label = "Variational Autoencoder",
+    test_values = NULL
+  )
+
+  param$decoder_linear<- list(
+    type = "bool",
+    allow_null = FALSE,
+    min = NULL,
+    max = NULL,
+    allowed_values = NULL,
+    desc = "if `TRUE` no activation is applied in the decoder layers.",
+    gui_box = "General Settings",
+    gui_label = "Linear Decoder",
+    default_value = TRUE,
+    test_values = NULL
+  )
+
+
+
   param$feature_extractor <- list(
     type = "TEFeatureExtractor",
     allow_null = TRUE,
@@ -1651,6 +1775,7 @@ get_param_dict <- function() {
       "BatchNorm",
       "PowerNorm",
       "RMSNorm",
+      "GlobalNorm",
       "None"
     ),
     values_desc = list(
@@ -1658,6 +1783,7 @@ get_param_dict <- function() {
       BatchNorm = "Applies normalization as described by [Loffe and Szegedy (2015)](https://doi.org/10.48550/arXiv.1502.03167). Implementation supports masking of sequences.",
       RMSNorm = "Applies normalization as described by  [Zhang and Sennrich (2019)](https://doi.org/10.48550/arXiv.1910.07467). Implementation supports masking of sequences.",
       PowerNorm = "Applies normalization as described by [Shen et al. (2020)](https://doi.org/10.48550/arXiv.2003.07845). Implementation supports masking of sequences.",
+      GlobalNorm="Applies normalization across batch, times, and features calculating a single running mean and variance.",
       None = "Applies no normalization."
     ),
     desc = "Type of normalization applied to all layers and stack layers.",
@@ -1716,6 +1842,9 @@ get_param_dict <- function() {
 
   param$merge_normalization_type <- param$normalization_type
   param$merge_normalization_type$gui_box <- "Merge Layer"
+
+  param$fe_normalization<- param$normalization_type
+  param$fe_normalization$desc = "Type of normalization applied to encoder and decoder layers."
 
   param$tf_normalization_position <- list(
     type = "string",
@@ -1926,6 +2055,9 @@ get_param_dict <- function() {
   param$tf_act_fct$gui_box <- "Transformer Encoder Layers"
   param$tf_act_fct$allowed_values <- act_fct_allowed_values
 
+  param$fe_act_fct<- param$act_fct
+  param$fe_act_fct$allowed_values <- act_fct_allowed_values
+
   # Recurrent Layer--------------------------------------------------------------
   param$rec_dropout <- list(
     type = "double",
@@ -2133,6 +2265,13 @@ get_param_dict <- function() {
     test_values = NULL
   )
   param$tf_attention_type <- param$attention_type
+
+  param$encoder_attention=param$attention_type
+  param$encoder_attention$allowed_values=c("Fourier", "MultiHead","None")
+  param$encoder_attention$gui_box="General Settings"
+
+  param$encoder_attention_heads=param$self_attention_head
+  param$encoder_attention_heads$gui_box="General Settings"
 
   param$add_pos_embedding <- list(
     type = "bool",
