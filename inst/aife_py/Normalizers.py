@@ -110,15 +110,11 @@ class LayerNorm_with_Mask(nn.Module):
         self.beta = nn.Parameter(torch.zeros(1, self.features))
 
     def forward(self, x, mask_times=None):
+        normalized = torch.nn.functional.layer_norm(x, (self.features,), self.gamma.reshape(-1), self.beta.reshape(-1), self.eps)
         if mask_times is None:
-            mask_times = torch.zeros(x.shape[:-1], dtype=torch.bool, device=x.device)      
-        mask_features = mask_times.unsqueeze(-1)
-        x_zeros = torch.where(mask_features, 0.0, x)
-        mean = torch.sum(x_zeros, dim=-1, keepdim=True) / self.features
-        var = torch.sum(torch.square(x_zeros - mean), dim=-1, keepdim=True) / self.features
-        var = torch.sqrt(var + self.eps)
-        normalized = self.gamma * (x_zeros - mean) / var + self.beta
-        normalized = torch.where(mask_features, self.pad_value, normalized)
+            mask_times = torch.zeros(x.shape[:-1], dtype=torch.bool, device=x.device)
+        else:
+            normalized = torch.where(mask_times.unsqueeze(-1), self.pad_value, normalized)
         return normalized, mask_times
 
 # BatchNorm_with_Mask------------------------------------------------------------
@@ -291,14 +287,11 @@ class RMSNorm_with_Mask(nn.Module):
         x: torch.Tensor,        # (B, F) oder (B, T, F)
         mask_times: torch.Tensor = None,  # (B,) oder (B, T)
     ) -> tuple:
+        x_norm = torch.nn.functional.rms_norm(x, (self.features,), self.gamma.reshape(-1), self.eps)
         if mask_times is None:
             mask_times = torch.zeros(x.shape[:-1], dtype=torch.bool, device=x.device)
-        mask_features = mask_times.unsqueeze(-1)
-        x_zeros = torch.where(mask_features, 0.0, x)
-        rms = torch.sum(torch.square(x_zeros), dim=-1, keepdim=True) / self.features
-        rms = torch.sqrt(rms + self.eps)
-        x_norm = (x_zeros / rms) * self.gamma
-        x_norm = torch.where(mask_features, self.pad_value, x_norm)
+        else:
+            x_norm = torch.where(mask_times.unsqueeze(-1), self.pad_value, x_norm)
         return x_norm, mask_times
 
 # PowerNorm with mask-----------------------------------------------------------
