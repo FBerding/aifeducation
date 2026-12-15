@@ -339,7 +339,7 @@ class exreme_pooling_over_time(torch.nn.Module):
                 w = torch.where(mask_features, float("-Inf"), self.weights)
                 w = self.softmax(w)
                 result_avg = torch.sum(w * active * x, dim=1)
-                return result_avg / seq_len
+                return result_avg
 
 # Pooling over features
 #Expects tensor of shape (Batch, Features)
