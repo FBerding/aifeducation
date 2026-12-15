@@ -21,8 +21,8 @@ def create_ordinal_weights(targets):
     index_matrix = torch.arange(n_classes, dtype=class_idx.dtype, device=class_idx.device)
     weights = torch.abs(index_matrix.unsqueeze(0) - class_idx.unsqueeze(1))
     weights=weights*weights
-    #n_factors = torch.sum(weights, dim=1, keepdim=True)
-    #weights = weights / n_factors
+    # Normalize to [0, 1] independent of the number of classes
+    weights=weights/max((n_classes-1)**2,1)
     return weights.detach()
     
 
