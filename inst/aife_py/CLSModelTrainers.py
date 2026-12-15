@@ -967,7 +967,7 @@ class StandardClassifierTrainer(ClassifierTrainerBase):
             dtype=self.safe_dtype,
         )
         self.static_sample_weights = torch.ones(
-            (self.config.batch_size, 1),
+            (self.config.batch_size,),
             device=self.safe_device,
             dtype=self.safe_dtype,
         )
@@ -1014,9 +1014,11 @@ class StandardClassifierTrainer(ClassifierTrainerBase):
                 if "sample_weights" in batch:
                     sample_weights = batch["sample_weights"]
                     sample_weights = torch.reshape(
-                        input=sample_weights, shape=(sample_weights.size(dim=0), 1)
+                        input=sample_weights, shape=(sample_weights.size(dim=0),)
                     )
                     self.static_sample_weights.copy_(sample_weights, non_blocking=True)
+                else:
+                    self.static_sample_weights.fill_(1.0)
 
                 # Forward
                 with torch.autocast(
