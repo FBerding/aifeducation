@@ -101,7 +101,7 @@ class multi_way_contrastive_loss_fc(torch.nn.Module):
     return loss
     
 class focal_loss_pt(torch.nn.Module):
-  def __init__(self,class_weights=None,gamma=2,scale_level="nomial"):
+  def __init__(self,class_weights=None,gamma=2,scale_level="nominal"):
     super().__init__()
     self.class_weights=class_weights
     self.gamma=gamma

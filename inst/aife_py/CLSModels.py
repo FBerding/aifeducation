@@ -271,15 +271,15 @@ class TEClassifierParallel(torch.nn.Module):
       #Save configuration to dict
       self.config=save_config(locals())
       #static mehthod for saving dict
-      self.save_config=types.MethodType(save_config, self)
+      self.save_config=types.MethodType(write_config_to_json, self)
       
       self.inc_cls_head=inc_cls_head
       self.shared_feat_layer=shared_feat_layer
       self.n_streams=1
       
-      if merge_pooling_type=="MaxTimes" or merge_pooling_type=="MaxTimes" or merge_pooling_type=="AverageTimes" or merge_pooling_type=="WeightedAverageTimes":
+      if merge_pooling_type=="MaxTimes" or merge_pooling_type=="AverageTimes" or merge_pooling_type=="WeightedAverageTimes":
         self.merge_pooling_features=feat_size
-      elif merge_pooling_type=="MinMaxTimes" or merge_pooling_type=="MinMaxTimes":
+      elif merge_pooling_type=="MinMaxTimes":
         self.merge_pooling_features=2*feat_size
       else:
         self.merge_pooling_features=merge_pooling_features

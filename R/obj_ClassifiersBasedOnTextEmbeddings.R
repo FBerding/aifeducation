@@ -1144,9 +1144,6 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
         private$load_init_weights()
       }
 
-      # Set loss function
-      loss_cls_fct_name <- "CrossEntropyLoss"
-
       # Check directory for checkpoints
       create_dir(
         dir_path = private$dir_checkpoint,

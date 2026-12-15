@@ -601,8 +601,7 @@ class layer_fourier_transformation(torch.nn.Module):
     super().__init__()
     
   def forward(self,x):
-    fourier_batch=torch.vmap(func=torch.fft.fft2,in_dims=0,out_dims=0)
-    result=fourier_batch(x.to(torch.complex64),norm="backward").real
+    result=torch.fft.fft2(x.float(),norm="backward").real
     return result.to(x.dtype)
 
 #----------------
