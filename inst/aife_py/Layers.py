@@ -618,27 +618,12 @@ class layer_abs_positional_embedding(torch.nn.Module):
     )
     self.register_buffer("indices",torch.arange(start=1, end=(self.sequence_length+1), step=1,dtype=torch.long))
     
+  # Padding is not masked here. The calling layer overwrites padded time steps
+  # with the pad value afterwards.
   def forward(self, x):
-    B=x.size(0)
-    mask=self.get_mask(x)
-    input_seq=torch.unsqueeze(self.indices,dim=0)
-    input_seq=input_seq.expand((B,self.sequence_length))
-    input_seq=torch.where(
-      mask,
-      torch.tensor(0,dtype=torch.long,device=input_seq.device),
-      input_seq
-    )
-    embedded_positions_masked=self.embedding(input_seq)
-    y=x+embedded_positions_masked
+    embedded_positions=self.embedding(self.indices) #(T,F)
+    y=x+torch.unsqueeze(embedded_positions,dim=0)
     return y
-  
-  def get_mask(self,x):
-    with torch.no_grad():
-      time_sum=torch.sum(x,dim=2)
-      condition=(time_sum==0.0)
-      mask_final=torch.zeros(condition.size(),dtype=torch.bool,device=x.device)
-      mask_final=torch.where(condition,True,mask_final)
-    return mask_final.detach()
 
 #layer tf_encoder
 class layer_tf_encoder(torch.nn.Module):
