@@ -212,7 +212,7 @@ class BatchNorm_with_Mask(torch.nn.Module):
             y = (
                 gamma_expanded
                 * (x_reshaped - self.running_mean)
-                / (torch.sqrt(self.running_variance) + self.eps)
+                / (torch.sqrt(self.running_variance + self.eps) + self.eps)
                 + beta_expanded
             )
         # Insert padding values

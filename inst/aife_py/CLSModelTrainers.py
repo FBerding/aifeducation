@@ -748,7 +748,7 @@ class ClassifierTrainerBase(ModelTrainerBase):
             float("-inf"), device=self.safe_device, dtype=self.safe_dtype
         )
         self.best_val_loss = torch.tensor(
-            float("-inf"), device=self.safe_device, dtype=self.safe_dtype
+            float("inf"), device=self.safe_device, dtype=self.safe_dtype
         )
         self.best_val_avg_iota = torch.tensor(
             float("-inf"), device=self.safe_device, dtype=self.safe_dtype
@@ -935,7 +935,9 @@ class StandardClassifierTrainer(ClassifierTrainerBase):
     def build_loss(self) -> torch.nn.Module:
         return get_loss_cls_fct(
             name=self.config.loss_cls_fct_name,
-            class_weights=torch.from_numpy(np.array(self.config.class_weights)),
+            class_weights=torch.from_numpy(np.array(self.config.class_weights)).to(
+                dtype=self.safe_dtype
+            ),
         )
 
     @override
