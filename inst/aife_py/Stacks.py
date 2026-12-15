@@ -19,6 +19,7 @@ import safetensors
 
 from .Layers import (
   dense_layer_with_mask,
+  layer_dropout_with_mask,
   layer_pack_and_masking,
   layer_unpack_and_masking,
   layer_residual_connection,
@@ -115,12 +116,14 @@ class stack_recurrent_layers(torch.nn.Module):
       pad_value= self.pad_value,
       eps=1e-5)
 
+    # torch applies its dropout argument only between stacked layers
+    rec_inner_dropout=self.dropout if self.n_layers>1 else 0.0
     if rec_type=="GRU":
        self.rec_layers=torch.nn.GRU(
             input_size=self.hidden_size,
             hidden_size=self.hidden_size,
             num_layers=self.n_layers,
-            dropout=self.dropout, 
+            dropout=rec_inner_dropout, 
             bidirectional=self.rec_bidirectional,
             bias=self.bias,
             device=device, 
@@ -131,7 +134,7 @@ class stack_recurrent_layers(torch.nn.Module):
             input_size=self.hidden_size,
             hidden_size=self.hidden_size,
             num_layers=self.n_layers,
-            dropout=self.dropout, 
+            dropout=rec_inner_dropout, 
             bidirectional=self.rec_bidirectional,
             bias=self.bias,
             device=device, 
@@ -154,6 +157,11 @@ class stack_recurrent_layers(torch.nn.Module):
       )
 
     self.unpack=layer_unpack_and_masking(sequence_length=self.times,pad_value=self.pad_value)
+    # Dropout on the output of the last recurrent layer
+    if self.dropout>0:
+      self.dropout_layer=layer_dropout_with_mask(p=self.dropout,pad_value=self.pad_value)
+    else:
+      self.dropout_layer=None
     self.residual_type=residual_type
     self.residual_connection=layer_residual_connection(self.residual_type,self.pad_value)  
     
@@ -165,6 +173,8 @@ class stack_recurrent_layers(torch.nn.Module):
     if self.return_sequence==True:
       if self.rec_bidirectional==True:
         y,mask_times=self.compression_layer(y,mask_times)
+      if self.dropout_layer is not None:
+        y,mask_times=self.dropout_layer(y,mask_times)
       y,mask_times=self.residual_connection(x,y,mask_times)
       return y,mask_times
     else:
