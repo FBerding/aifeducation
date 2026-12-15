@@ -194,7 +194,6 @@ class ProgressLogger:
         train_loss=loss[0,epoch]
         val_loss=loss[1,epoch]
         print("{0:6.4f} % | Steps: {1} | Train Loss {2:10.6f} {3} {4:.3f} | Val Loss {5:10.6f} Best {6:10.6f} {7} {8:7.3f} Best {9:7.3f} | ELC: {10} | ETA {11}".format(
-        print("{0:6.4f} % | Steps: {1} | Train Loss {2:10.6f} {3} {4:.3f} | Val Loss {5:10.6f} Best {6:10.6f} {7} {8:7.3f} Best {9:7.3f} | ELC: {10} | ETA {11}".format(
               (epoch+1)/epochs,
               total_steps,
               train_loss,

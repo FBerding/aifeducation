@@ -222,7 +222,6 @@ class TEClassifierSequential(torch.nn.Module):
                 input_size=self.cls_pooling_features,
                 output_size=n_target_levels,
                 bias=True,
-                bias=True,
                 pre_dense=False,
                 device=device, 
                 dtype=dtype)
@@ -230,7 +229,6 @@ class TEClassifierSequential(torch.nn.Module):
           self.classification_head=pairwise_orthogonal_dense(
                 input_size=self.cls_pooling_features,
                 output_size=n_target_levels,
-                bias=True,
                 bias=True,
                 pre_dense=True,
                 device=device, 
@@ -242,8 +240,8 @@ class TEClassifierSequential(torch.nn.Module):
     y_original,mask_original=self.masking_layer(x)
     y_normalized,mask_normalized=self.init_normalizer(y_original,mask_original)
     y_resized,mask_resized=self.features_resize_layer(y_normalized,mask_normalized)
-    y,mask=self.stack_n_gram_convolution(y,mask)
-    y,mask=self.stack_tf_encoder_layer(y_resized,mask_resized)
+    y,mask=self.stack_n_gram_convolution(y_resized,mask_resized)
+    y,mask=self.stack_tf_encoder_layer(y,mask)
     y,mask=self.stack_recurrent_layers(y,mask)
     y,mask=self.stack_dense_layer(y,mask)
     y_final,mask_final=self.residual_connection(y_resized,y,mask)
