@@ -1017,7 +1017,7 @@ class TEClassifierPrototype(torch.nn.Module):
       prototypes=self.calc_prototypes(input_s=embeddings_s,classes=sample_classes,total_classes=n_classes)
       #Calc distance from query embeddings to global prototypes
       distances=self.metric(x=embeddings_q,prototypes=prototypes)
-      logits=torch.exp(-distances)
+      logits=-distances
       return logits, distances, query_classes, embeddings_q, prototypes
     else:
       if input_s is None or (classes_s is None and class_labels is None):
@@ -1032,7 +1032,7 @@ class TEClassifierPrototype(torch.nn.Module):
         prototypes=self.calc_prototypes(input_s=embeddings_s,classes=sample_classes,total_classes=n_classes)
       embeddings_q=self.embed(input_q)
       distances=self.metric(x=embeddings_q,prototypes=prototypes)
-      logits=torch.exp(-distances)
+      logits=-distances
       if prediction_mode==False:
         if classes_q is not None:
           query_classes=self.recode_classes(classes_q,class_labels)
@@ -1055,7 +1055,7 @@ class TEClassifierPrototype(torch.nn.Module):
     #Calculate Prototypes      
     prototypes=self.calc_prototypes(input_s=embeddings_s,classes=sample_classes,total_classes=n_classes)    
     distances=self.metric(x=embeddings_q,prototypes=prototypes)
-    logits=torch.exp(-distances)
+    logits=-distances
     probabilities=torch.nn.functional.softmax(logits,dim=1)
     return probabilities
     
