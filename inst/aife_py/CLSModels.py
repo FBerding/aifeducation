@@ -258,7 +258,7 @@ class TEClassifierSequential(torch.nn.Module):
       return torch.nn.Softmax(dim=1)(y_c)
 
 class TEClassifierParallel(torch.nn.Module):
-  def __init__(self,times, features, pad_value,n_target_levels,inc_cls_head=True,cls_input_normalize="None",cls_type="regular", 
+  def __init__(self,times, features, pad_value,n_target_levels,inc_cls_head=True,cls_input_normalize="None",cls_type="Regular", 
               shared_feat_layer=True,feat_act_fct="ELU",feat_size=50,feat_bias=True,feat_dropout=0.0,feat_parametrizations="None",feat_normalization_type="LayerNorm",
               ng_conv_act_fct="ELU",ng_conv_n_layers=0,ng_conv_ks_min=2, ng_conv_ks_max=4,ng_conv_dropout=0.1, ng_conv_bias=False, ng_conv_parametrizations="None", ng_conv_residual_type="ResidualGate",ng_conv_normalization_type="LayerNorm",
               dense_act_fct="ELU",dense_n_layers=0,dense_dropout=0.0,dense_bias=False,dense_parametrizations="None", dense_residual_type="ResidualGate",dense_normalization_type="LayerNorm",
@@ -566,7 +566,7 @@ class TEClassifierParallel(torch.nn.Module):
 
 #-------------------------
 class TEClassifierReferencePoint(torch.nn.Module):
-  def __init__(self,times, features, pad_value,target_levels,core_net_type,skip_connection_type="ResidualGate",cls_n_ref_points=2,embedding_dim=2,inc_cls_head=True,cls_type="regular", cls_input_normalize="None",
+  def __init__(self,times, features, pad_value,target_levels,core_net_type,skip_connection_type="ResidualGate",cls_n_ref_points=2,embedding_dim=2,inc_cls_head=True,cls_type="Regular", cls_input_normalize="None",
               shared_feat_layer=True, feat_act_fct="ELU",feat_size=50,feat_bias=True,feat_dropout=0.0,feat_parametrizations="None",feat_normalization_type="LayerNorm",
               ng_conv_act_fct="ELU",ng_conv_n_layers=0,ng_conv_ks_min=2, ng_conv_ks_max=4,ng_conv_dropout=0.1, ng_conv_bias=False, ng_conv_parametrizations="None", ng_conv_residual_type="ResidualGate",ng_conv_normalization_type="LayerNorm",
               dense_act_fct="ELU",dense_n_layers=0,dense_dropout=0.0,dense_bias=False,dense_parametrizations="None", dense_residual_type="ResidualGate",dense_normalization_type="LayerNorm",
@@ -611,7 +611,7 @@ class TEClassifierReferencePoint(torch.nn.Module):
         n_target_levels=self.n_target_levels,
         inc_cls_head=False,
         skip_connection_type=skip_connection_type,
-        cls_type="regular",
+        cls_type="Regular",
         cls_pooling_type=self.cls_times_pooling_type,
         cls_pooling_features=self.cls_pooling_features,
         cls_input_normalize=cls_input_normalize,
@@ -793,7 +793,7 @@ class TEClassifierReferencePoint(torch.nn.Module):
 ###################
 
 class TEClassifierPrototype(torch.nn.Module):
-  def __init__(self,times, features, pad_value,target_levels,core_net_type,cls_input_normalize="None",projection_type="Regular",embedding_dim=2,skip_connection_type="ResidualGate",inc_cls_head=True,cls_type="regular", 
+  def __init__(self,times, features, pad_value,target_levels,core_net_type,cls_input_normalize="None",projection_type="Regular",embedding_dim=2,skip_connection_type="ResidualGate",inc_cls_head=True,cls_type="Regular", 
               shared_feat_layer=True, feat_act_fct="ELU",feat_size=50,feat_bias=True,feat_dropout=0.0,feat_parametrizations="None",feat_normalization_type="LayerNorm",
               ng_conv_act_fct="ELU",ng_conv_n_layers=0,ng_conv_ks_min=2, ng_conv_ks_max=4,ng_conv_dropout=0.1, ng_conv_bias=False, ng_conv_parametrizations="None", ng_conv_residual_type="ResidualGate",ng_conv_normalization_type="LayerNorm",
               dense_act_fct="ELU",dense_n_layers=0,dense_dropout=0.0,dense_bias=False,dense_parametrizations="None", dense_residual_type="ResidualGate",dense_normalization_type="LayerNorm",
@@ -829,7 +829,7 @@ class TEClassifierPrototype(torch.nn.Module):
         n_target_levels=n_target_levels,
         inc_cls_head=False,
         skip_connection_type=skip_connection_type,
-        cls_type="regular",
+        cls_type="Regular",
         cls_pooling_type=cls_pooling_type,
         cls_pooling_features=self.cls_pooling_features, 
         cls_input_normalize=cls_input_normalize,
