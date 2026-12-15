@@ -49,7 +49,7 @@ get_param_dict <- function() {
     max = NULL,
     allowed_values = NULL,
     desc = "If `TRUE` model and loss are compiled to speed up training.",
-    default_value = TRUE,
+    default_value = FALSE,
     test_values = FALSE
   )
   param$comp_mode<- list(
@@ -59,8 +59,8 @@ get_param_dict <- function() {
     max = NULL,
     allowed_values = c("default","reduce-overhead","max-autotune","max-autotune-no-cudagraphs"),
     desc = "Determines the mode for compilation. Different modes are only available if
-    the compilation backend is 'triton.'.",
-    default_value = TRUE,
+    the compilation backend is 'inductor'.",
+    default_value = "reduce-overhead",
     test_values = "reduce-overhead"
   )
   param$ddp_use<- list(

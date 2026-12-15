@@ -125,7 +125,7 @@ get_compiler_backend=function(){
 }
 
 check_and_set_compiler_mode=function(mode,backend){
-  if (backend=="TorchInductor"){
+  if (backend=="inductor"){
     return(mode)
   } else {
     return(NULL)
