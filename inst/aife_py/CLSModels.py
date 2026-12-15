@@ -1002,6 +1002,8 @@ class TEClassifierPrototype(torch.nn.Module):
     
     self.class_mean=layer_class_mean()
     self.metric=layer_protonet_metric(metric_type=metric_type)
+    #Learnable temperature for scaling the logits
+    self.softmax_temp=torch.nn.parameter.Parameter(torch.ones(1))
     
   def forward(self, input_q,classes_q=None,input_s=None,classes_s=None,class_labels=None, prediction_mode=True):
     if self.training:
@@ -1017,7 +1019,7 @@ class TEClassifierPrototype(torch.nn.Module):
       prototypes=self.calc_prototypes(input_s=embeddings_s,classes=sample_classes,total_classes=n_classes)
       #Calc distance from query embeddings to global prototypes
       distances=self.metric(x=embeddings_q,prototypes=prototypes)
-      logits=-distances
+      logits=-distances/self.temperature()
       return logits, distances, query_classes, embeddings_q, prototypes
     else:
       if input_s is None or (classes_s is None and class_labels is None):
@@ -1032,7 +1034,7 @@ class TEClassifierPrototype(torch.nn.Module):
         prototypes=self.calc_prototypes(input_s=embeddings_s,classes=sample_classes,total_classes=n_classes)
       embeddings_q=self.embed(input_q)
       distances=self.metric(x=embeddings_q,prototypes=prototypes)
-      logits=-distances
+      logits=-distances/self.temperature()
       if prediction_mode==False:
         if classes_q is not None:
           query_classes=self.recode_classes(classes_q,class_labels)
@@ -1055,7 +1057,7 @@ class TEClassifierPrototype(torch.nn.Module):
     #Calculate Prototypes      
     prototypes=self.calc_prototypes(input_s=embeddings_s,classes=sample_classes,total_classes=n_classes)    
     distances=self.metric(x=embeddings_q,prototypes=prototypes)
-    logits=-distances
+    logits=-distances/self.temperature()
     probabilities=torch.nn.functional.softmax(logits,dim=1)
     return probabilities
     
@@ -1076,6 +1078,9 @@ class TEClassifierPrototype(torch.nn.Module):
     
   def get_metric_scale_factor(self):
     return self.metric.get_scaling_factor()
+  
+  def temperature(self):
+    return self.softmax_temp**2 + 1e-4
   
   def calc_prototypes(self,input_s,classes,total_classes):
     prototypes=self.class_mean(x=input_s,classes=classes,total_classes=total_classes)

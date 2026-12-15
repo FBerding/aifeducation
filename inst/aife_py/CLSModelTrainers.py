@@ -94,7 +94,13 @@ class PCModelWithLoss(BaseModelWithLoss):
             metric_scale_factor=self.model.get_metric_scale_factor().detach(),  # pyright: ignore[reportCallIssue]
             logits=outputs[0],
         )
-        return loss, outputs
+        # Calibration of the temperature. The distances are detached so that this
+        # term only adapts the temperature and not the embeddings.
+        calibration_loss = torch.nn.functional.cross_entropy(
+            -outputs[1].detach() / self.model.temperature(),  # pyright: ignore[reportCallIssue]
+            outputs[2].long(),
+        )
+        return loss + calibration_loss, outputs
 
 
 # TEFeatureExtractor

@@ -64,17 +64,15 @@ class multi_way_contrastive_loss(torch.nn.Module):
 
         c_indikator = torch.nn.functional.one_hot(classes_q.to(torch.int64), num_classes=K)
         
+        # Loss per query: squared distance to the own prototype (pull) and
+        # mean squared margin violation of the K-1 other prototypes (push)
         l_pull = torch.sum(c_indikator * torch.square(distance_matrix), dim=1)
-        l_pull = torch.sum(l_pull, dim=0)
-        l_pull = self.alpha * l_pull
         
         margin_distance = torch.clamp(current_margin - distance_matrix, min=0.0)
         
-        l_push = torch.sum((1 - c_indikator) * torch.square(margin_distance), dim=1)
-        l_push = torch.sum(l_push, dim=0)
-        l_push = (1.0 - self.alpha) * l_push
+        l_push = torch.sum((1 - c_indikator) * torch.square(margin_distance), dim=1) / max(K - 1, 1)
         
-        loss = (l_pull + l_push) / K
+        loss = torch.mean(self.alpha * l_pull + (1.0 - self.alpha) * l_push)
         return loss
 
 class multi_way_contrastive_loss_fc(torch.nn.Module):
