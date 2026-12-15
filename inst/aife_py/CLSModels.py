@@ -590,7 +590,7 @@ class TEClassifierReferencePoint(torch.nn.Module):
     #Metric Type
     self.metric_type=metric_type
     # number ref points
-    self.cls_n_ref_points=2
+    self.cls_n_ref_points=int(cls_n_ref_points)
     #Core net
     if core_net_type=="sequential":
       if cls_times_pooling_type=="Max":

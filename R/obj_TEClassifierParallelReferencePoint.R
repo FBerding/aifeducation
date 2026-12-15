@@ -169,7 +169,7 @@ TEClassifierParallelReferencePoint <- R6::R6Class(
         metric_type=private$model_config$metric_type,
         shared_feat_layer = private$model_config$shared_feat_layer,
         cls_input_normalize=private$model_config$cls_input_normalize,
-        cls_n_ref_points= private$model_config$cls_n_ref_points,
+        cls_n_ref_points = as.integer(private$model_config$cls_n_ref_points),
         embedding_dim = as.integer(private$model_config$embedding_dim),
         feat_act_fct = private$model_config$feat_act_fct,
         feat_size = as.integer(private$model_config$feat_size),
