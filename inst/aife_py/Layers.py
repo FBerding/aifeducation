@@ -573,7 +573,7 @@ class layer_mutiple_n_gram_convolution(torch.nn.Module):
       return y, mask_times
 
 #Pack and unpack layers
-class layer_pack_and_masking(torch.nn.Module):
+class layer_zero_padding(torch.nn.Module):
   def __init__(self):
     super().__init__()
   

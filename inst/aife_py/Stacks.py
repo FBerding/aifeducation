@@ -20,7 +20,7 @@ import safetensors
 from .Layers import (
   dense_layer_with_mask,
   layer_dropout_with_mask,
-  layer_pack_and_masking,
+  layer_zero_padding,
   layer_unpack_and_masking,
   layer_residual_connection,
   layer_abs_positional_embedding,
@@ -91,7 +91,7 @@ class stack_dense_layer(torch.nn.Module):
 
 #Recurrent Layer stack with mask
 class stack_recurrent_layers(torch.nn.Module): 
-  def __init__(self,times,hidden_size,n_layers,rec_type,rec_bidirectional,pad_value,dropout,bias=True,return_sequence=False,parametrizations="None",device=None, dtype=None,residual_type="None",normalization_type="LayerNorm"):
+  def __init__(self,times,hidden_size,n_layers,rec_type,rec_bidirectional,pad_value,dropout,bias=True,parametrizations="None",device=None, dtype=None,residual_type="None",normalization_type="LayerNorm"):
     super().__init__()
     self.hidden_size=hidden_size
     self.n_layers=n_layers
@@ -100,14 +100,13 @@ class stack_recurrent_layers(torch.nn.Module):
     self.dropout=dropout
     self.bias=bias
     self.parametrizations=parametrizations
-    self.return_sequence=return_sequence
     self.times=times
     if isinstance(pad_value, torch.Tensor):
       self.pad_value=pad_value.detach()
     else:
       self.pad_value=torch.tensor(pad_value)
     
-    self.pack_and_masking=layer_pack_and_masking()
+    self.zero_padding=layer_zero_padding()
 
     self.normalization_layer=get_layer_normalization(
       name=normalization_type,
@@ -116,31 +115,49 @@ class stack_recurrent_layers(torch.nn.Module):
       pad_value= self.pad_value,
       eps=1e-5)
 
-    # torch applies its dropout argument only between stacked layers
-    rec_inner_dropout=self.dropout if self.n_layers>1 else 0.0
     if rec_type=="GRU":
-       self.rec_layers=torch.nn.GRU(
-            input_size=self.hidden_size,
-            hidden_size=self.hidden_size,
-            num_layers=self.n_layers,
-            dropout=rec_inner_dropout, 
-            bidirectional=self.rec_bidirectional,
-            bias=self.bias,
-            device=device, 
-            dtype=dtype,
-            batch_first=True)
+      rec_class=torch.nn.GRU
     elif rec_type=="LSTM":
-       self.rec_layers=torch.nn.LSTM(
+      rec_class=torch.nn.LSTM
+    else:
+      raise ValueError("rec_type must be 'GRU' or 'LSTM', not '"+str(rec_type)+"'.")
+
+    # torch applies its dropout argument only between stacked layers
+    self.rec_inner_dropout=self.dropout if self.n_layers>1 else 0.0
+    if self.rec_bidirectional==False:
+      # Padding is at the end of the sequences. Thus, the forward direction
+      # does not see padded time steps before the last valid time step.
+      self.rec_layers=rec_class(
             input_size=self.hidden_size,
             hidden_size=self.hidden_size,
             num_layers=self.n_layers,
-            dropout=rec_inner_dropout, 
-            bidirectional=self.rec_bidirectional,
+            dropout=self.rec_inner_dropout, 
             bias=self.bias,
             device=device, 
             dtype=dtype,
             batch_first=True)
-    if self.rec_bidirectional==True:
+    else:
+      # Bidirectional layers are built from two unidirectional layers per level.
+      # The backward direction runs on the sequences reversed within their
+      # length. It starts at the last valid time step and not in the padding.
+      self.rec_layers_forward=torch.nn.ModuleList()
+      self.rec_layers_backward=torch.nn.ModuleList()
+      for r in range(self.n_layers):
+        if r==0:
+          input_size=self.hidden_size
+        else:
+          input_size=2*self.hidden_size
+        for layer_list in (self.rec_layers_forward,self.rec_layers_backward):
+          layer_list.append(
+            rec_class(
+              input_size=input_size,
+              hidden_size=self.hidden_size,
+              num_layers=1,
+              bias=self.bias,
+              device=device, 
+              dtype=dtype,
+              batch_first=True)
+          )
       self.compression_layer=dense_layer_with_mask(
         input_size=2*self.hidden_size,
         output_size=hidden_size,
@@ -167,18 +184,42 @@ class stack_recurrent_layers(torch.nn.Module):
     
   def forward(self,x,mask_times):
     y,mask_times=self.normalization_layer(x,mask_times)
-    y,mask_times=self.pack_and_masking(y,mask_times)
-    y=self.rec_layers(y)[0]
-    y,mask_times=self.unpack(y,mask_times)
-    if self.return_sequence==True:
-      if self.rec_bidirectional==True:
-        y,mask_times=self.compression_layer(y,mask_times)
-      if self.dropout_layer is not None:
-        y,mask_times=self.dropout_layer(y,mask_times)
-      y,mask_times=self.residual_connection(x,y,mask_times)
-      return y,mask_times
+    y,mask_times=self.zero_padding(y,mask_times)
+    if self.rec_bidirectional==False:
+      y=self.rec_layers(y)[0]
     else:
-      return y[1][-1,:,:]
+      y=self.bidirectional_forward(y,mask_times)
+    y,mask_times=self.unpack(y,mask_times)
+    if self.rec_bidirectional==True:
+      y,mask_times=self.compression_layer(y,mask_times)
+    if self.dropout_layer is not None:
+      y,mask_times=self.dropout_layer(y,mask_times)
+    y,mask_times=self.residual_connection(x,y,mask_times)
+    return y,mask_times
+
+  def bidirectional_forward(self,x,mask_times):
+    reverse_idx=self.get_reverse_index(mask_times)
+    y=x
+    for r in range(self.n_layers):
+      if r>0:
+        y=torch.nn.functional.dropout(y,p=self.rec_inner_dropout,training=self.training)
+      y_forward=self.rec_layers_forward[r](y)[0]
+      y_backward=self.rec_layers_backward[r](self.reverse_within_length(y,reverse_idx))[0]
+      y_backward=self.reverse_within_length(y_backward,reverse_idx)
+      y=torch.cat((y_forward,y_backward),dim=2)
+    return y
+
+  def get_reverse_index(self,mask_times):
+    # (B,T) index reversing the valid time steps of every sequence.
+    # Padded time steps keep their position.
+    T=mask_times.size(1)
+    seq_len=torch.sum(~mask_times,dim=1,keepdim=True) #(B,1)
+    time_idx=torch.arange(T,device=mask_times.device).unsqueeze(0) #(1,T)
+    return torch.where(time_idx<seq_len,seq_len-1-time_idx,time_idx)
+
+  def reverse_within_length(self,x,reverse_idx):
+    idx=reverse_idx.unsqueeze(2).expand(-1,-1,x.size(2))
+    return torch.gather(x,dim=1,index=idx)
     
 #stack_tf_encoder_layer--------------------------------
 class stack_tf_encoder_layer(torch.nn.Module):
