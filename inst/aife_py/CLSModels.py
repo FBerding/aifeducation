@@ -594,15 +594,15 @@ class TEClassifierReferencePoint(torch.nn.Module):
     #Core net
     if core_net_type=="sequential":
       if cls_times_pooling_type=="Max":
-        self.cls_pooling_features=self.embedding_dim
         self.cls_times_pooling_type="MaxTimes"
-        self.projection_input=feat_size
+      elif cls_times_pooling_type=="MinMax":
+        self.cls_times_pooling_type="MinMaxTimes"
       elif cls_times_pooling_type=="Average":
-        self.cls_pooling_features=self.embedding_dim
-        self.cls_times_pooling_type="AverageTimes"  
+        self.cls_times_pooling_type="AverageTimes"
       elif cls_times_pooling_type=="WeightedAverage":
-        self.cls_pooling_features=self.embedding_dim
-        self.cls_times_pooling_type="WeightedAverageTimes" 
+        self.cls_times_pooling_type="WeightedAverageTimes"
+      else:
+        raise ValueError("cls_times_pooling_type must be 'Max', 'MinMax', 'Average' or 'WeightedAverage', not '"+str(cls_times_pooling_type)+"'.")
         
       self.core_net=TEClassifierSequential(
         times=times, 
@@ -613,7 +613,7 @@ class TEClassifierReferencePoint(torch.nn.Module):
         skip_connection_type=skip_connection_type,
         cls_type="Regular",
         cls_pooling_type=self.cls_times_pooling_type,
-        cls_pooling_features=self.cls_pooling_features,
+        cls_pooling_features=self.embedding_dim,
         cls_input_normalize=cls_input_normalize,
         feat_act_fct=feat_act_fct,
         feat_size=feat_size,
@@ -663,19 +663,18 @@ class TEClassifierReferencePoint(torch.nn.Module):
         dtype=dtype,
         final_normalization_type=final_normalization_type
       )
+      core_net_out_features=self.core_net.cls_pooling_features
     elif core_net_type=="parallel":
       if merge_times_pooling_type=="Max":
-        self.merge_pooling_features=self.embedding_dim
         self.merge_pooling_type="MaxTimes"
       elif merge_times_pooling_type=="MinMax":
-        self.merge_pooling_features=2*self.embedding_dim
         self.merge_pooling_type="MinMaxTimes"
       elif merge_times_pooling_type=="Average":
-        self.merge_pooling_features=self.embedding_dim
-        self.merge_pooling_type="AverageTimes"  
+        self.merge_pooling_type="AverageTimes"
       elif merge_times_pooling_type=="WeightedAverage":
-        self.merge_pooling_features=self.embedding_dim
-        self.merge_pooling_type="WeightedAverageTimes" 
+        self.merge_pooling_type="WeightedAverageTimes"
+      else:
+        raise ValueError("merge_times_pooling_type must be 'Max', 'MinMax', 'Average' or 'WeightedAverage', not '"+str(merge_times_pooling_type)+"'.")
       
       self.core_net=TEClassifierParallel(
         times=times, 
@@ -684,7 +683,7 @@ class TEClassifierReferencePoint(torch.nn.Module):
         n_target_levels=self.n_target_levels,
         inc_cls_head=False,
         merge_pooling_type=self.merge_pooling_type,
-        merge_pooling_features=self.merge_pooling_features,
+        merge_pooling_features=self.embedding_dim,
         cls_input_normalize=cls_input_normalize,
         shared_feat_layer=shared_feat_layer,
         feat_act_fct=feat_act_fct,
@@ -738,9 +737,10 @@ class TEClassifierReferencePoint(torch.nn.Module):
         merge_normalization_type=merge_normalization_type,
         final_normalization_type=final_normalization_type,
       )
+      core_net_out_features=self.core_net.merge_pooling_features
     #Layer for the projection
     self.projection_layer=torch.nn.Linear(
-        in_features=feat_size,
+        in_features=core_net_out_features,
         out_features=self.embedding_dim,
         bias=False
     )
