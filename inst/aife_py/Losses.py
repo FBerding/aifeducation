@@ -130,10 +130,7 @@ class aem_loss(torch.nn.Module):
 
         prob = self.activation(prediction) # (B, n_classes)
         
-        prob_confusion_matrix = torch.sum(
-            torch.bmm(target.unsqueeze(2), prob.unsqueeze(1)), 
-            dim=0
-        )
+        prob_confusion_matrix = torch.matmul(target.t(), prob) # (n_classes, n_classes)
         
         eps_matrix = torch.eye(n_classes, dtype=prob_confusion_matrix.dtype, device=prob_confusion_matrix.device) * self.eps
         prob_confusion_matrix = prob_confusion_matrix + eps_matrix
@@ -146,10 +143,9 @@ class aem_loss(torch.nn.Module):
         avg_iota_p = torch.sum(avg_iota_p) / n_classes
         loss_scalar = 1.0 - avg_iota_p
         
-        loss_val = loss_scalar / batch_size
-        avg_iota_p = torch.unsqueeze(loss_val,dim=0).expand(batch_size)
+        loss = torch.unsqueeze(loss_scalar,dim=0).expand(batch_size)
         
-        return avg_iota_p
+        return loss
 
 class aem_loss_pt(torch.nn.Module):
   def __init__(self,eps=1e-6):
