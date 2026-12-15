@@ -213,7 +213,7 @@ class dense_layer_with_mask(torch.nn.Module):
     self.normalization_layer=get_layer_normalization(
       name=normalization_type,
       times=self.times,
-      features=self.output_size,
+      features=self.input_size,
       pad_value= self.pad_value,
       eps=1e-5)
     
