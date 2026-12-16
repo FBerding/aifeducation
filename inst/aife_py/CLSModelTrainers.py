@@ -774,15 +774,11 @@ class ClassifierTrainerBase(ModelTrainerBase):
         num_classes: int,
     ):
         with torch.no_grad():
-            one_hot = torch.nn.functional.one_hot(
-                label_idx,
-                num_classes=num_classes,
-            )  # B,T
-            one_hot = one_hot.unsqueeze(dim=2)  # B,T,1
-            one_hot = one_hot.expand((-1, -1, one_hot.size(1)))  # B,T,A
-
-            prob_exp = prob.unsqueeze(dim=1)  # B,1,A
-        return (one_hot * prob_exp).sum(dim=0)
+            p_confusion_matrix = torch.zeros(
+                (num_classes, num_classes), dtype=prob.dtype, device=prob.device
+            )
+            # Row = true class, column = predicted probability
+            return p_confusion_matrix.index_add_(0, label_idx, prob)
 
     def calc_cls_performance_measures(
         self,

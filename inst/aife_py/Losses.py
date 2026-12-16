@@ -33,14 +33,10 @@ class focal_loss(torch.nn.Module):
         self.gamma = gamma
         self.scale_level = scale_level
         self.is_ordinal = (scale_level == "ordinal")
-        self.cross_entropy = torch.nn.CrossEntropyLoss(
-            reduction="none",
-            weight=self.class_weights
-        )
-        self.softmax = torch.nn.Softmax(dim=1)
-  
+
     def forward(self, prediction, target):
-        prob = self.softmax(prediction)
+        logp = torch.nn.functional.log_softmax(prediction, dim=1)
+        prob = logp.exp()
         focal_factor = (1.0 - prob) ** self.gamma
         focal_factor = torch.sum(target * focal_factor, dim=1)
         if self.is_ordinal:
@@ -48,7 +44,10 @@ class focal_loss(torch.nn.Module):
             penality = torch.sum(prob * ordinal_weights, dim=1)
         else:
             penality = 0.0
-        ce = self.cross_entropy(prediction, target)
+        ce = -(target * logp)
+        if self.class_weights is not None:
+            ce = ce * self.class_weights
+        ce = torch.sum(ce, dim=1)
         focal = focal_factor * ce + penality
         return focal
     
