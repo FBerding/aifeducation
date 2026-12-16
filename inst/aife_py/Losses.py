@@ -29,7 +29,8 @@ def create_ordinal_weights(targets):
 class focal_loss(torch.nn.Module):
     def __init__(self, class_weights, gamma, scale_level="nominal"):
         super().__init__()
-        self.class_weights = class_weights
+        # Buffer, so that .to(device) moves the weights together with the loss
+        self.register_buffer("class_weights", class_weights, persistent=False)
         self.gamma = gamma
         self.scale_level = scale_level
         self.is_ordinal = (scale_level == "ordinal")
