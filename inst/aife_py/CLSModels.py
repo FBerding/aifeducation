@@ -518,39 +518,39 @@ class TEClassifierParallel(torch.nn.Module):
     y,mask=self.init_normalizer(y,mask)
     
     y_original,mask_original=self.features_resize_layer(y,mask)
-    tensor_list=[y_original.clone()]
-    
+    tensor_list=[y_original]
+
     if not self.stack_tf_encoder_layer==None:
       if self.shared_feat_layer==False:
         tmp_tf,mask_tf=self.features_resize_layer_tf(y,mask)
       else:
-        tmp_tf,mask_tf=self.features_resize_layer(y,mask)
+        tmp_tf,mask_tf=y_original,mask_original
       tmp_tf,mask_tf=self.stack_tf_encoder_layer(tmp_tf,mask_tf)
-      tensor_list.append(tmp_tf.clone())
-      
+      tensor_list.append(tmp_tf)
+
     if not self.stack_recurrent_layers==None:
       if self.shared_feat_layer==False:
         tmp_rec,mask_rec=self.features_resize_layer_rec(y,mask)
       else:
-        tmp_rec,mask_rec=self.features_resize_layer(y,mask)
+        tmp_rec,mask_rec=y_original,mask_original
       tmp_rec,mask_rec=self.stack_recurrent_layers(tmp_rec,mask_rec)
-      tensor_list.append(tmp_rec.clone())
-      
+      tensor_list.append(tmp_rec)
+
     if not self.stack_n_gram_convolution==None:
       if self.shared_feat_layer==False:
         tmp_ng,mask_ng=self.features_resize_layer_conv(y,mask)
       else:
-        tmp_ng,mask_ng=self.features_resize_layer(y,mask)
+        tmp_ng,mask_ng=y_original,mask_original
       tmp_ng,mask_ng=self.stack_n_gram_convolution(tmp_ng,mask_ng)
-      tensor_list.append(tmp_ng.clone())
-      
+      tensor_list.append(tmp_ng)
+
     if not self.stack_dense_layer==None:
       if self.shared_feat_layer==False:
         tmp_dense,mask_dense=self.features_resize_layer_dense(y,mask)
       else:
-        tmp_dense,mask_dense=self.features_resize_layer(y,mask)
+        tmp_dense,mask_dense=y_original,mask_original
       tmp_dense,mask_dense=self.stack_dense_layer(tmp_dense,mask_dense)
-      tensor_list.append(tmp_dense.clone())
+      tensor_list.append(tmp_dense)
     
     #Merge  
     result=self.merge_layer(tensor_list,mask_original)
