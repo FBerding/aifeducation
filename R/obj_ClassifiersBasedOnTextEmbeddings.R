@@ -78,14 +78,16 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
     #'   `datasets.arrow_dataset.Dataset`. However, these should be used only by developers.
     #' @param ml_trace `int` `ml_trace=0` does not print any information on the process from the machine learning
     #'   framework.
-    #' @param batch_size `int` Size of batches.
+    #' @param batch_size `int` Size of batches. If `NULL`, the batch size is chosen depending on the number of
+    #'   chunks (256 for up to 32 chunks, smaller for more chunks).
     #' @return Returns a `data.frame` containing the predictions and the probabilities of the different labels for each
     #'   case.
     predict = function(newdata,
-                       batch_size = 32L,
+                       batch_size = NULL,
                        ml_trace = 1L) {
       # Check arguments
-      check_type(object = batch_size, object_name = "batch_size", type = "int", FALSE)
+      check_type(object = batch_size, object_name = "batch_size", type = "int", TRUE)
+      batch_size <- private$get_prediction_batch_size(batch_size)
       check_type(object = ml_trace, object_name = "ml_trace", type = "int", FALSE)
 
       # Check if the embeddings must be compressed before passing to the model
@@ -144,27 +146,13 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
       } else {
         prediction_data <- private$prepare_embeddings_as_np_array(newdata)
 
-        if (torch$cuda$is_available()) {
-          device <- "cuda"
-          dtype <- torch$double
-          private$model$to(device, dtype = dtype)
-          private$model$eval()
-          input <- torch$from_numpy(prediction_data)
-          predictions_prob <- private$model(input$to(device, dtype = dtype),
-            prediction_mode = TRUE
-          )
-          predictions_prob <- tensor_to_numpy(predictions_prob)
-        } else {
-          device <- "cpu"
-          dtype <- torch$float
-          private$model$to(device, dtype = dtype)
-          private$model$eval()
-          input <- torch$from_numpy(prediction_data)
-          predictions_prob <- private$model(input$to(device, dtype = dtype),
-            prediction_mode = TRUE
-          )
-          predictions_prob <- tensor_to_numpy(predictions_prob)
-        }
+        # Same path as for several cases (float32 on all devices)
+        predictions_prob <- aife$CLSPredictFct$TeClassifierBatchPredict(
+          model = private$model,
+          dataset = torch$from_numpy(prediction_data),
+          batch_size = as.integer(batch_size)
+        )
+        predictions_prob <- tensor_to_numpy(predictions_prob)
         predictions <- max.col(predictions_prob) - 1L
       }
 
@@ -471,6 +459,20 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
   ),
   private = list(
     #--------------------------------------------------------------------------
+    get_prediction_batch_size = function(batch_size) {
+      # The time per batch hardly depends on the batch size. Larger batches
+      # make predictions faster. The size is reduced for many chunks to limit
+      # the memory needed.
+      if (!is.null(batch_size)) {
+        return(as.integer(batch_size))
+      }
+      times <- private$model_config$times
+      if (is.null(times) || times < 1L) {
+        return(256L)
+      }
+      return(as.integer(max(16L, min(256L, floor(8192L / times)))))
+    },
+    #--------------------------------------------------------------------------
     init_train = function() {
       # Setting a new ID for the classifier
       private$model_info$model_name <- private$generate_model_id(name = NULL)
@@ -517,7 +519,7 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
       test_predictions <- self$predict(
         newdata = test_data,
         ml_trace = self$last_training$config$ml_trace,
-        batch_size = self$last_training$config$batch_size
+        batch_size = NULL
       )
       test_pred_cat <- test_predictions$expected_category
       names(test_pred_cat) <- rownames(test_predictions)
@@ -560,7 +562,7 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
         test_predictions <- self$predict(
           newdata = test_data,
           ml_trace = self$last_training$config$ml_trace,
-          batch_size = self$last_training$config$batch_size
+          batch_size = NULL
         )
         test_pred_cat <- test_predictions$expected_category
         names(test_pred_cat) <- rownames(test_predictions)
@@ -943,7 +945,7 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
       predicted_labels <- self$predict(
         newdata = unlabeled_data,
         ml_trace = self$last_training$config$ml_trace,
-        batch_size = self$last_training$config$batch_size
+        batch_size = NULL
       )
 
       # Create Matrix for saving the results
@@ -1025,7 +1027,7 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
       val_predictions <- self$predict(
         newdata = val_data,
         ml_trace = self$last_training$config$ml_trace,
-        batch_size = self$last_training$config$batch_size
+        batch_size = NULL
       )
       val_pred_cat <- val_predictions$expected_category
       names(val_pred_cat) <- rownames(val_predictions)

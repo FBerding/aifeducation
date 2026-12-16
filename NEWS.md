@@ -23,6 +23,12 @@ editor_options:
   compiles classifiers if a cuda device is available and DDP is not used, which reduces the time
   per training epoch by about 40 to 60 percent. TEFeatureExtractors are not compiled with `"auto"`.
   `TRUE` and `FALSE` are still accepted. Trained models do not change.
+- Predictions of classifiers are faster. Text embeddings are read in whole batches directly from
+  Arrow, and the default `batch_size = NULL` chooses the batch size depending on the number of chunks
+  (256 for up to 32 chunks). Predictions during training use this batch size, too.
+- Predictions on cuda devices always use TensorFloat-32 for matrix multiplications. Before, this
+  depended on whether a model was trained before in the same session.
+- Predictions for a single case use single precision on all devices, like predictions for several cases.
 
 **Classifiers**
 

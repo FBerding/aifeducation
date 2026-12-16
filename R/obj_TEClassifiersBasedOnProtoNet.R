@@ -146,12 +146,13 @@ TEClassifiersBasedOnProtoNet <- R6::R6Class(
     #' @param embeddings_s Object of class [EmbeddedText] or [LargeDataSetForTextEmbeddings] containing the text
     #'   embeddings for all reference examples. They form the sample set.
     #' @param classes_s Named `factor` containing the classes for every case within `embeddings_s`.
-    #' @param batch_size `int` batch size.
+    #' @param batch_size `int` batch size. If `NULL`, the batch size is chosen depending on the number of chunks
+    #'   (256 for up to 32 chunks, smaller for more chunks).
     #' @param ml_trace `r get_param_doc_desc("ml_trace")`
     #' @return Returns a `data.frame` containing the predictions and the probabilities of the different labels for each
     #'   case.
     predict_with_samples = function(newdata,
-                                    batch_size = 32L,
+                                    batch_size = NULL,
                                     ml_trace = 1L,
                                     embeddings_s = NULL,
                                     classes_s = NULL) {
@@ -206,7 +207,8 @@ TEClassifiersBasedOnProtoNet <- R6::R6Class(
     #'   embeddings for all reference examples. They form the sample set. If set to `NULL` the trained prototypes are used.
     #' @param classes_s Named `factor` containing the classes for every case within `embeddings_s`.
     #'    If set to `NULL` the trained prototypes are used.
-    #' @param batch_size `int` batch size.
+    #' @param batch_size `int` batch size. If `NULL`, the batch size is chosen depending on the number of chunks
+    #'   (256 for up to 32 chunks, smaller for more chunks).
     #' @param ml_trace `r get_param_doc_desc("ml_trace")`
     #' @return Returns a `list` containing the following elements
     #'
@@ -215,7 +217,7 @@ TEClassifiersBasedOnProtoNet <- R6::R6Class(
     #' * `embeddings_prototypes`: embeddings of the prototypes which were learned during training. They represents the
     #'    center for the different classes.
     #'
-    embed = function(embeddings_q = NULL, embeddings_s = NULL, classes_s = NULL, batch_size = 32L, ml_trace = 1L) {
+    embed = function(embeddings_q = NULL, embeddings_s = NULL, classes_s = NULL, batch_size = NULL, ml_trace = 1L) {
       # Load Custom Model Scripts
 
 
@@ -261,13 +263,14 @@ TEClassifiersBasedOnProtoNet <- R6::R6Class(
     #'   if many points overlap). Does not apply to points representing prototypes.
     #' @param inc_margin `bool` If `TRUE` plot includes the margin around every prototype. Adding margin
     #' requires a trained model. If the model is not trained this argument is treated as set to `FALSE`.
-    #' @param batch_size `int` batch size.
+    #' @param batch_size `int` batch size. If `NULL`, the batch size is chosen depending on the number of chunks
+    #'   (256 for up to 32 chunks, smaller for more chunks).
     #' @return Returns a plot of class `ggplot`visualizing embeddings.
     plot_embeddings = function(embeddings_q,
                                classes_q = NULL,
                                embeddings_s = NULL,
                                classes_s = NULL,
-                               batch_size = 12L,
+                               batch_size = NULL,
                                alpha = 0.5,
                                size_points = 3L,
                                size_points_prototypes = 8L,
@@ -443,7 +446,7 @@ TEClassifiersBasedOnProtoNet <- R6::R6Class(
                        classes_q = NULL,
                        embeddings_s = NULL,
                        classes_s = NULL,
-                       batch_size = 32L,
+                       batch_size = NULL,
                        ml_trace = 1L,
                        prediction_mode = TRUE) {
       # Check arguments
@@ -451,9 +454,10 @@ TEClassifiersBasedOnProtoNet <- R6::R6Class(
       check_class(object = classes_q, classes = "factor", allow_NULL = TRUE)
       check_class(object = embeddings_s, classes = c("EmbeddedText", "LargeDataSetForTextEmbeddings"), allow_NULL = TRUE)
       check_class(object = classes_s, classes = "factor", allow_NULL = TRUE)
-      check_type(object = batch_size, object_name = "batch_size", type = "int", FALSE)
+      check_type(object = batch_size, object_name = "batch_size", type = "int", TRUE)
       check_type(object = ml_trace, object_name = "ml_trace", type = "int", FALSE)
       check_type(object = prediction_mode, object_name = "prediction_mode", type = "bool")
+      batch_size <- private$get_prediction_batch_size(batch_size)
 
       if ((is.null(embeddings_s) & !is.null(classes_s))) {
         warning("embeddings_s is not set but classes_s is set. Conitnue with setting both to NULL")
@@ -535,31 +539,13 @@ TEClassifiersBasedOnProtoNet <- R6::R6Class(
       } else {
         prediction_data <- torch$from_numpy(private$prepare_embeddings_as_np_array(embeddings_q))
 
-        if (torch$cuda$is_available()) {
-          device <- "cuda"
-          dtype <- torch$double
-        } else {
-          device <- "cpu"
-          dtype <- torch$float
-        }
-
-        prediction_data <- prediction_data$to(device, dtype = dtype)
-        if (!is.null(classes_q)) {
-          classes_q <- classes_q$to(device, dtype = dtype)
-        }
-        if (!is.null(classes_s)) {
-          classes_s <- classes_s$to(device, dtype = dtype)
-        }
-        if (!is.null(embeddings_s)) {
-          embeddings_s <- embeddings_s["input"][0L:embeddings_s$num_rows]
-          embeddings_s <- embeddings_s$to(device, dtype = dtype)
-        }
-        private$model$to(device, dtype = dtype)
-        private$model$eval()
-        results <- private$model(
-          input_q = prediction_data$to(device, dtype = dtype),
-          input_s = embeddings_s$to(device, dtype = dtype),
-          classes_s = classes_s$to(device, dtype = dtype),
+        # Same path as for several cases (float32 on all devices)
+        results <- aife$CLSPredictFct$TeProtoNetClassifierBatchPredict(
+          model = private$model,
+          dataset = prediction_data,
+          batch_size = as.integer(batch_size),
+          embeddings_s = embeddings_s,
+          classes_s = classes_s,
           prediction_mode = prediction_mode
         )
       }
