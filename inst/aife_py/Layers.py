@@ -704,7 +704,7 @@ class layer_tf_encoder(torch.nn.Module):
                 x_input = torch.where(mask_features, 0.0, x)
                 y = self.attention(x_input)
             else:
-                y = self.attention(query=x, key=x, value=x, key_padding_mask=mask_times)[0]
+                y = self.attention(query=x, key=x, value=x, key_padding_mask=mask_times, need_weights=False)[0]
                 
             y = self.dropout_1(y)
             y, mask_times = self.residual_connection_1(x=x, y=y, mask_times=mask_times)
@@ -724,7 +724,7 @@ class layer_tf_encoder(torch.nn.Module):
                 xn_input = torch.where(mask_features, 0.0, xn)
                 y = self.attention(xn_input)
             else:
-                y = self.attention(query=xn, key=xn, value=xn, key_padding_mask=mask_times)[0]
+                y = self.attention(query=xn, key=xn, value=xn, key_padding_mask=mask_times, need_weights=False)[0]
                 
             y = self.dropout_1(y)
             y, mask_times = self.residual_connection_1(x=x, y=y, mask_times=mask_times)
@@ -855,7 +855,7 @@ class merge_layer(torch.nn.Module):
 
     # calculate weights for merging
     if self.attention_type=="MultiHead":
-      attn=self.attention_layer(extracted_seq,extracted_seq,extracted_seq)[0]
+      attn=self.attention_layer(extracted_seq,extracted_seq,extracted_seq,need_weights=False)[0]
     elif self.attention_type=="Fourier":
       attn=self.attention_layer(extracted_seq)
     attn=torch.flatten(input=attn, start_dim=1, end_dim=-1)
