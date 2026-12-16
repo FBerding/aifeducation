@@ -35,6 +35,7 @@ editor_options:
   by about 70 percent. The optimizer runs in its capturable variant, so trained models differ slightly
   from those of earlier versions. Batches of a different size, for example the last batch with
   `drop_last = FALSE`, run without the graph. A non-finite loss raises the error at the end of the epoch.
+- `requires_compression()` reads only the first case of a dataset instead of all cases.
 
 **Classifiers**
 

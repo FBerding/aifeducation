@@ -275,7 +275,8 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
           return(FALSE)
         }
       } else if (inherits(text_embeddings, "datasets.arrow_dataset.Dataset")) {
-        tensors <- extract_column_from_py_dataset(text_embeddings, "input")[1L, , , drop = FALSE]
+        # The first case is enough to read the number of features
+        tensors <- extract_column_from_py_dataset(text_embeddings$select(list(0L)), "input")
         if (dim(tensors)[3L] > private$model_config$features) {
           return(TRUE)
         } else {
