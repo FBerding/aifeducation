@@ -9,6 +9,7 @@ tmp
 checkpoints
 udpipe_models
 language_models
+For Later use
 .Rhistory
 *.h5
 *.log
