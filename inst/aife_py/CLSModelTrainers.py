@@ -1344,8 +1344,15 @@ class PrototypeClassifierTrainer(ClassifierTrainerBase):
     static_class_labels: torch.Tensor
     static_input: torch.Tensor
     static_label: torch.Tensor
+    # static container for the trained prototypes
+    static_prototype_input: torch.Tensor
+    static_prototype_label: torch.Tensor
+    prototype_class_values: torch.Tensor
+    prototype_class_freq: torch.Tensor
 
     supports_step_graphs = True
+    # True while estimating the learning rate
+    skip_trained_prototypes = False
 
     def __init__(
         self,
@@ -1359,6 +1366,16 @@ class PrototypeClassifierTrainer(ClassifierTrainerBase):
             **kwargs,
         )
         self.config = config
+
+    @override
+    def calc_lr_rate(self, epochs: int):
+        # The estimation uses only the loss of the training data. The trained
+        # prototypes are never used, so they are not calculated.
+        self.skip_trained_prototypes = True
+        try:
+            return super().calc_lr_rate(epochs)
+        finally:
+            self.skip_trained_prototypes = False
 
     @override
     def build_loss(self) -> torch.nn.Module:
@@ -1638,6 +1655,83 @@ class PrototypeClassifierTrainer(ClassifierTrainerBase):
                 name="validation",
             )
 
+            # Trained prototypes, calculated from the batches of the training data
+            batch_size = self.config.n_classes * (self.config.Ns + self.config.Nq)
+            self.static_prototype_input = torch.zeros(
+                (batch_size, self.config.times, self.config.features),
+                device=self.safe_device,
+                dtype=self.safe_dtype,
+            )
+            self.static_prototype_label = torch.zeros(
+                (batch_size),
+                device=self.safe_device,
+                dtype=self.safe_dtype,
+            )
+            embedding_dim = self.get_origin_model(  # pyright: ignore[reportCallIssue]
+                self.trainer_model
+            ).model.get_embedding_dim()
+            # Same dtypes as the sums of calc_trained_prototypes_batch
+            self.prototype_class_values = torch.zeros(
+                (self.config.n_classes, embedding_dim),
+                device=self.safe_device,
+                dtype=torch.promote_types(torch.float32, self.safe_dtype),
+            )
+            self.prototype_class_freq = torch.zeros(
+                (self.config.n_classes), device=self.safe_device
+            )
+            self.prototype_graph = StepGraph(
+                lambda: self.graph_prototype_step(
+                    inputs=self.static_prototype_input,
+                    labels=self.static_prototype_label,
+                ),
+                name="prototype",
+            )
+
+    def graph_prototype_step(self, inputs: torch.Tensor, labels: torch.Tensor) -> None:
+        model = self.get_origin_model(self.trainer_model).model
+        labels_one_hot = torch.nn.functional.one_hot(
+            labels.to(dtype=torch.long), num_classes=self.config.n_classes
+        )
+        embeddings = model.embed(  # pyright: ignore[reportCallIssue, reportUnknownVariableType]
+            inputs
+        )
+        self.prototype_class_values.add_(
+            torch.matmul(
+                torch.transpose(
+                    labels_one_hot.to(dtype=embeddings.dtype), dim0=1, dim1=0
+                ),
+                embeddings,
+            )
+        )
+        self.prototype_class_freq.add_(torch.sum(labels_one_hot, dim=0))
+
+    def calc_trained_prototypes_with_graph(
+        self, dataloader: DataLoader[Any]
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        self.prototype_class_values.zero_()
+        self.prototype_class_freq.zero_()
+        for batch in dataloader:
+            inputs = batch["input"]
+            labels = batch["labels"]
+            if inputs.size(0) == self.static_prototype_input.size(0):
+                self.static_prototype_input.copy_(inputs, non_blocking=True)
+                self.static_prototype_label.copy_(labels, non_blocking=True)
+                self.prototype_graph()
+            else:
+                # A batch of a different size cannot replay the graph
+                self.graph_prototype_step(
+                    inputs=inputs.to(self.safe_device, dtype=self.safe_dtype),
+                    labels=labels.to(self.safe_device, dtype=self.safe_dtype),
+                )
+
+        embedding_dim = self.prototype_class_values.size(1)
+        class_freq = torch.unsqueeze(self.prototype_class_freq, -1).repeat(
+            (1, embedding_dim)
+        )
+        class_mean_prototypes = self.prototype_class_values / class_freq
+        class_labels = torch.arange(start=0, end=self.config.n_classes, step=1)
+        return class_mean_prototypes, class_labels
+
     def graph_train_step(
         self,
         query_inputs: torch.Tensor,
@@ -1756,7 +1850,7 @@ class PrototypeClassifierTrainer(ClassifierTrainerBase):
             self.logger_writer.write_history_log(self.metric_storage["loss"])
 
         # Calculate prototypes
-        if is_train:
+        if is_train and not self.skip_trained_prototypes:
             self.update_trained_prototypes(dataloader)
 
         return self.finish_epoch_from_accumulators(
@@ -1768,13 +1862,20 @@ class PrototypeClassifierTrainer(ClassifierTrainerBase):
 
         trainer_model_origin = self.get_origin_model(self.trainer_model)
         with torch.no_grad():
-            class_mean_prototypes, class_label = self.calc_trained_prototypes_batch(
-                n_classes=self.config.n_classes,
-                model=trainer_model_origin.model,
-                data_loader=dataloader,
-                device=self.safe_device,
-                dtype=self.safe_dtype,
-            )
+            if self.use_step_graphs:
+                class_mean_prototypes, class_label = (
+                    self.calc_trained_prototypes_with_graph(dataloader)
+                )
+            else:
+                class_mean_prototypes, class_label = (
+                    self.calc_trained_prototypes_batch(
+                        n_classes=self.config.n_classes,
+                        model=trainer_model_origin.model,
+                        data_loader=dataloader,
+                        device=self.safe_device,
+                        dtype=self.safe_dtype,
+                    )
+                )
             trainer_model_origin.model.set_trained_prototypes(  # pyright: ignore[reportCallIssue]
                 prototypes=class_mean_prototypes, class_lables=class_label
             )
@@ -1985,7 +2086,7 @@ class PrototypeClassifierTrainer(ClassifierTrainerBase):
             self.logger_writer.write_history_log(self.metric_storage["loss"])
 
         # Calculate prototypes
-        if is_train:
+        if is_train and not self.skip_trained_prototypes:
             self.trainer_model.eval()
 
             trainer_model_origin = self.get_origin_model(self.trainer_model)

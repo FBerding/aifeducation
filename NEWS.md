@@ -36,6 +36,10 @@ editor_options:
   from those of earlier versions. Batches of a different size, for example the last batch with
   `drop_last = FALSE`, run without the graph. A non-finite loss raises the error at the end of the epoch.
 - `requires_compression()` reads only the first case of a dataset instead of all cases.
+- ProtoNet classifiers no longer calculate the trained prototypes during the learning rate
+  estimation, which uses only the training loss. With CUDA graphs, the prototypes after each
+  training epoch are calculated with a CUDA graph, too. Trained models and estimated learning
+  rates do not change.
 
 **Classifiers**
 
