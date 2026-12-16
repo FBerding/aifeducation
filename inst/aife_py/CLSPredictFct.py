@@ -50,6 +50,41 @@ def TeClassifierBatchPredict(model,dataset,batch_size):
   
   return predictions_list
       
+@torch.no_grad()
+def TeProtoNetCalcPrototypes(model,embeddings_s,classes_s,batch_size,device,dtype):
+  # Embeds the sample cases batch by batch and returns the prototypes
+  # (class means of the embeddings). This is the same calculation as in the
+  # eval branch of TEClassifierPrototype.forward, but the sample cases are not
+  # passed through the network at once.
+  class_labels=torch.unique(classes_s,sorted=True)
+  sample_classes=model.recode_classes(classes_s,class_labels)
+  sampleloader=torch.utils.data.DataLoader(
+    embeddings_s,
+    batch_size=batch_size,
+    shuffle=False)
+  embeddings_list=[]
+  for batch in sampleloader:
+    inputs=batch["input"].to(device,dtype=dtype)
+    embeddings_list.append(model.embed(inputs))
+  embeddings=torch.cat(embeddings_list,dim=0)
+  prototypes=model.calc_prototypes(
+    input_s=embeddings,
+    classes=sample_classes,
+    total_classes=class_labels.size(0))
+  return prototypes
+
+@torch.no_grad()
+def TeProtoNetPredictWithPrototypes(model,input_q,prototypes,prediction_mode=True):
+  # Same results as the eval branch of TEClassifierPrototype.forward with
+  # classes_q=None, but with prototypes that are already computed.
+  embeddings_q=model.embed(input_q)
+  distances=model.metric(x=embeddings_q,prototypes=prototypes)
+  logits=-distances/model.temperature()
+  if prediction_mode==False:
+    return logits, distances, None, embeddings_q, prototypes
+  else:
+    return torch.nn.functional.softmax(logits,dim=1)
+
 @torch.no_grad()      
 def TeProtoNetClassifierBatchPredict(model,dataset,batch_size,embeddings_s,classes_s,prediction_mode=True):
   
@@ -68,15 +103,24 @@ def TeProtoNetClassifierBatchPredict(model,dataset,batch_size,embeddings_s,class
     batch_size=batch_size,
     shuffle=False)
 
+  # The prototypes are the same for every query batch. Compute them once
+  # before the loop and not again for every batch.
+  if embeddings_s is None or classes_s is None:
+    current_prototypes=model.get_trained_prototypes()
+  else:
+    current_prototypes=TeProtoNetCalcPrototypes(
+      model=model,
+      embeddings_s=embeddings_s,
+      classes_s=classes_s.to(device,dtype=dtype),
+      batch_size=batch_size,
+      device=device,
+      dtype=dtype)
+
   iteration=0
-  if not (embeddings_s==None and classes_s==None):
-    embeddings_s = embeddings_s["input"][range(0,len(embeddings_s))]
-    embeddings_s = embeddings_s.to(device,dtype=dtype)
-    classes_s = classes_s.to(device,dtype=dtype)
   for batch in predictionloader:
     inputs=batch["input"]
     inputs = inputs.to(device,dtype=dtype)
-    results=model(input_q=inputs,classes_q=None,input_s=embeddings_s,classes_s=classes_s,prediction_mode=prediction_mode)
+    results=TeProtoNetPredictWithPrototypes(model=model,input_q=inputs,prototypes=current_prototypes,prediction_mode=prediction_mode)
     
     if prediction_mode==True:
       if iteration==0:
