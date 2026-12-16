@@ -100,10 +100,12 @@ class stack_recurrent_layers(torch.nn.Module):
     self.bias=bias
     self.parametrizations=parametrizations
     self.times=times
+    # Buffer so that it moves to the device of the model. Not persistent to keep
+    # the state dict of saved models unchanged.
     if isinstance(pad_value, torch.Tensor):
-      self.pad_value=pad_value.detach()
+      self.register_buffer("pad_value",pad_value.detach().clone().float(),persistent=False)
     else:
-      self.pad_value=torch.tensor(pad_value)
+      self.register_buffer("pad_value",torch.tensor(pad_value,dtype=torch.float),persistent=False)
     
     self.zero_padding=layer_zero_padding()
 

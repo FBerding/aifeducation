@@ -55,7 +55,11 @@ get_param_dict <- function() {
     ),
     desc = "Determines whether model and loss are compiled to speed up training. On cuda devices,
     compilation reduces the time per training step considerably because the GPU kernels are
-    launched as a graph. Compilation takes some seconds at the start of every training run and
+    launched as a graph. For classifiers without DDP and AMP that use Adam, AdamW or RMSprop
+    with no, a linear or a cosine annealing learning rate scheduler, the whole training step
+    including the optimizer is recorded as one CUDA graph. The optimizer then runs in its
+    capturable variant, which changes the trained model slightly compared to training without
+    compilation. Otherwise, compilation takes some seconds at the start of every training run and
     does not change the trained model. For compatibility, `TRUE` and `FALSE` are accepted and
     treated as `\"always\"` and `\"never\"`.",
     default_value = "auto",

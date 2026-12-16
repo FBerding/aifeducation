@@ -24,25 +24,35 @@ def get_Optimizer(
     optimizer_method: str,
     params: Iterator[Parameter],
     lr_rate: float,
+    capturable: bool = False,
+    device: torch.device | None = None,
 ):
+    # A capturable optimizer can be recorded in a CUDA graph. Its learning
+    # rate is a tensor so that a scheduler can change it between replays.
+    lr: float | torch.Tensor = (
+        torch.tensor(lr_rate, device=device) if capturable else lr_rate
+    )
     if optimizer_method == "Adam":
         return torch.optim.Adam(
-            lr=lr_rate,
+            lr=lr,
             params=params,
             weight_decay=1e-2,
+            capturable=capturable,
         )
     elif optimizer_method == "RMSprop":
         return torch.optim.RMSprop(
-            lr=lr_rate,
+            lr=lr,
             params=params,
             momentum=0.90,
+            capturable=capturable,
         )
     elif optimizer_method == "AdamW":
         return torch.optim.AdamW(
-            lr=lr_rate,
+            lr=lr,
             params=params,
             weight_decay=lr_rate / 10,
             amsgrad=True,
+            capturable=capturable,
         )
     elif optimizer_method == "SGD":
         return torch.optim.SGD(

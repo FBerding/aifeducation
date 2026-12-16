@@ -28,6 +28,12 @@ from .CLSConfigs import (
 )
 from .CLSDataCollators import DistributedBatchSampler, MetaLernerBatchSampler
 from .CLSDatasets import InMemoryDataset, get_collate_fn
+from .CLSGraphs import (
+    ShadowLRScheduler,
+    StepGraph,
+    accumulate_cls_metrics,
+    step_graphs_possible,
+)
 from .Logger import LogWriter, ProgressLogger
 from .logging_utils import get_logger, setup_logging
 from .Losses import feature_extractor_loss, get_loss_cls_fct, get_loss_cls_pt_fct
@@ -158,6 +164,9 @@ class ModelTrainerBase(ABC):
     elc = 0
     metric_storage: dict[str, Any]
 
+    # Trainers that can record their training and validation steps as CUDA graphs
+    supports_step_graphs: bool = False
+
     def __init__(
         self,
         runtime_context: RuntimeContext,
@@ -180,6 +189,18 @@ class ModelTrainerBase(ABC):
 
         self.safe_use_amp = resolve_use_amp(self.safe_device, self.config.use_amp)
         self.safe_amp_dtype = resolve_amp_dtype(self.safe_device, self.config.amp_dtype)
+
+        # Record the whole training step as a CUDA graph instead of compiling
+        # the model. Requires the same conditions as compiling plus a
+        # capturable optimizer and full precision.
+        self.use_step_graphs = self.supports_step_graphs and step_graphs_possible(
+            device=self.safe_device,
+            compile_model=self.config.compile_model,
+            use_ddp=self.use_ddp,
+            use_amp=self.safe_use_amp,
+            optimizer_method=self.config.optimizer_method,
+            scheduler_type=self.config.scheduler_type,
+        )
 
         self.tokenized_dataset_dir = tokenized_dataset_dir
         self.model_args = model_args
@@ -403,6 +424,8 @@ class ModelTrainerBase(ABC):
             self.config.optimizer_method,
             params=model.parameters(),
             lr_rate=self.config.lr_rate,
+            capturable=self.use_step_graphs,
+            device=self.safe_device,
         )
 
     def load_datasets(self):
@@ -674,6 +697,10 @@ class ModelTrainerBase(ABC):
         return wrapped_model
 
     def _maybe_compile(self, model: torch.nn.Module) -> torch.nn.Module:
+        if self.use_step_graphs:
+            self.log("Record training steps as CUDA graphs", main_only=True)
+            return model
+
         self.log("Compile model=%s", self.config.compile_model, main_only=True)
 
         if self.config.compile_model:
@@ -692,15 +719,18 @@ class ModelTrainerBase(ABC):
 
     def _build_scheduler(self):
         # Create scheduler
-        return get_lr_scheduler(
-            optimizer=self.optimizer,
-            scheduler_type=self.config.scheduler_type,
-            lr_warm_up_ratio=self.config.lr_warm_up_ratio,
-            total_epochs=self.config.epochs,
-            batches_per_epoch=len(self.dataset_loaders["train"]),
-            max_lr=self.config.lr_rate,
-            min_lr=self.config.lr_min,
-        )
+        scheduler_args: dict[str, Any] = {
+            "scheduler_type": self.config.scheduler_type,
+            "lr_warm_up_ratio": self.config.lr_warm_up_ratio,
+            "total_epochs": self.config.epochs,
+            "batches_per_epoch": len(self.dataset_loaders["train"]),
+            "max_lr": self.config.lr_rate,
+            "min_lr": self.config.lr_min,
+        }
+        if self.use_step_graphs:
+            # The optimizer holds its learning rate as a tensor
+            return ShadowLRScheduler(self.optimizer, **scheduler_args)
+        return get_lr_scheduler(optimizer=self.optimizer, **scheduler_args)
 
     def _setup_amp(self) -> None:
         # Automatic mixed precision ------------------------
@@ -733,6 +763,14 @@ class ClassifierTrainerBase(ModelTrainerBase):
     best_acc: torch.Tensor
     best_val_loss: torch.Tensor
     best_val_avg_iota: torch.Tensor
+
+    # Static accumulators and graphs for training with CUDA graphs
+    acc_loss: torch.Tensor
+    acc_confusion_matrix: torch.Tensor
+    acc_prob_confusion_matrix: torch.Tensor
+    acc_n_nonfinite: torch.Tensor
+    train_graph: StepGraph
+    eval_graph: StepGraph
 
     def __init__(
         self,
@@ -898,6 +936,77 @@ class ClassifierTrainerBase(ModelTrainerBase):
                     break
         self.metric_storage["final_epoch"][0] = tmp_epoch
 
+    def create_metric_accumulators(self) -> None:
+        n_classes = self.config.n_classes
+        self.acc_loss = torch.zeros((), device=self.safe_device, dtype=self.safe_dtype)
+        self.acc_confusion_matrix = torch.zeros(
+            (n_classes, n_classes), device=self.safe_device, dtype=self.safe_dtype
+        )
+        self.acc_prob_confusion_matrix = torch.zeros(
+            (n_classes, n_classes), device=self.safe_device, dtype=self.safe_dtype
+        )
+        self.acc_n_nonfinite = torch.zeros(
+            (), device=self.safe_device, dtype=self.safe_dtype
+        )
+
+    def reset_metric_accumulators(self) -> None:
+        self.acc_loss.zero_()
+        self.acc_confusion_matrix.zero_()
+        self.acc_prob_confusion_matrix.zero_()
+        self.acc_n_nonfinite.zero_()
+
+    def accumulate_metrics(
+        self,
+        loss: torch.Tensor,
+        logits: torch.Tensor,
+        label_idx: torch.Tensor,
+    ) -> None:
+        accumulate_cls_metrics(
+            loss=loss,
+            logits=logits,
+            label_idx=label_idx,
+            total_loss=self.acc_loss,
+            confusion_matrix=self.acc_confusion_matrix,
+            prob_confusion_matrix=self.acc_prob_confusion_matrix,
+            n_nonfinite=self.acc_n_nonfinite,
+        )
+
+    def finish_epoch_from_accumulators(
+        self,
+        cblock: str,
+        epoch: int,
+        dataloader: DataLoader[Any],
+    ) -> dict[str, torch.Tensor]:
+        # Checked once per epoch to avoid a device synchronization per step
+        if self.acc_n_nonfinite.item() > 0:
+            raise ValueError(
+                f"Non-finite loss detected in {int(self.acc_n_nonfinite.item())} "
+                f"batch(es) of the {cblock} data in epoch {epoch + 1}."
+            )
+
+        results = self.calc_cls_performance_measures(
+            confusion_matrix=self.acc_confusion_matrix.clone(),
+            prob_confusion_matrix=self.acc_prob_confusion_matrix.clone(),
+            n_classes=self.config.n_classes,
+        )
+        results.update({"loss": self.acc_loss.clone() / len(dataloader)})
+
+        self.add_metrics(
+            metrics=results, storage=self.metric_storage, cblock=cblock, epoch=epoch
+        )
+        return results
+
+    def optimizer_step(self, loss: torch.Tensor) -> None:
+        # Training step of a capturable optimizer without AMP and without the
+        # gradient scaler
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(
+            self.model.parameters(),
+            max_norm=1.0,
+            foreach=True,
+        )
+        self.optimizer.step()
+
     @override
     def check_convergence(
         self, train_results: dict[str, torch.Tensor], epoch: int
@@ -921,6 +1030,8 @@ class StandardClassifierTrainer(ClassifierTrainerBase):
     static_input: torch.Tensor
     static_label: torch.Tensor
     static_sample_weights: torch.Tensor
+
+    supports_step_graphs = True
 
     def __init__(
         self,
@@ -985,6 +1096,122 @@ class StandardClassifierTrainer(ClassifierTrainerBase):
             dtype=self.safe_dtype,
         )
 
+        if self.use_step_graphs:
+            self.create_metric_accumulators()
+            self.train_graph = StepGraph(
+                lambda: self.graph_train_step(
+                    self.static_input, self.static_label, self.static_sample_weights
+                ),
+                name="training",
+            )
+            self.eval_graph = StepGraph(
+                lambda: self.graph_eval_step(
+                    self.static_input, self.static_label, self.static_sample_weights
+                ),
+                name="validation",
+            )
+
+    def graph_train_step(
+        self,
+        inputs: torch.Tensor,
+        labels: torch.Tensor,
+        sample_weights: torch.Tensor,
+    ) -> None:
+        self.optimizer.zero_grad(set_to_none=False)
+        loss, output = self.trainer_model(
+            static_input=inputs,
+            static_target=labels,
+            static_sample_weights=sample_weights,
+        )
+        self.optimizer_step(loss)
+        self.accumulate_metrics(
+            loss=loss.detach(),
+            logits=output.detach(),
+            label_idx=labels.max(dim=1).indices,
+        )
+
+    def graph_eval_step(
+        self,
+        inputs: torch.Tensor,
+        labels: torch.Tensor,
+        sample_weights: torch.Tensor,
+    ) -> None:
+        loss, output = self.trainer_model(
+            static_input=inputs,
+            static_target=labels,
+            static_sample_weights=sample_weights,
+        )
+        self.accumulate_metrics(
+            loss=loss.detach(),
+            logits=output.detach(),
+            label_idx=labels.max(dim=1).indices,
+        )
+
+    def run_epoch_with_graphs(
+        self,
+        cblock: str,
+        epoch: int,
+        dataloader: DataLoader[Any],
+    ) -> dict[str, torch.Tensor]:
+        is_train = cblock == "train"
+        self.trainer_model.train() if is_train else self.trainer_model.eval()
+        ctx = (  # pyright: ignore[reportUnknownVariableType]
+            torch.enable_grad() if is_train else torch.inference_mode()
+        )
+        step_graph = self.train_graph if is_train else self.eval_graph
+        step_fn = self.graph_train_step if is_train else self.graph_eval_step
+
+        self.reset_metric_accumulators()
+        with ctx:
+            for batch in dataloader:
+                inputs = batch["input"]
+                labels = batch["labels"]
+                if "sample_weights" in batch:
+                    sample_weights = batch["sample_weights"]
+                    sample_weights = torch.reshape(
+                        input=sample_weights, shape=(sample_weights.size(dim=0),)
+                    )
+                else:
+                    sample_weights = None
+
+                if inputs.size(0) == self.config.batch_size:
+                    self.static_input.copy_(inputs, non_blocking=True)
+                    self.static_label.copy_(labels, non_blocking=True)
+                    if sample_weights is not None:
+                        self.static_sample_weights.copy_(
+                            sample_weights, non_blocking=True
+                        )
+                    else:
+                        self.static_sample_weights.fill_(1.0)
+                    step_graph()
+                else:
+                    # A batch of a different size cannot replay the graph
+                    step_fn(
+                        inputs.to(self.safe_device, dtype=self.safe_dtype),
+                        labels.to(self.safe_device, dtype=self.safe_dtype),
+                        (
+                            sample_weights.to(self.safe_device, dtype=self.safe_dtype)
+                            if sample_weights is not None
+                            else torch.ones(
+                                (inputs.size(0),),
+                                device=self.safe_device,
+                                dtype=self.safe_dtype,
+                            )
+                        ),
+                    )
+
+                if is_train and self.scheduler is not None:
+                    self.scheduler.step()
+
+            # Update log file
+            self.logger_writer.inc_value("bottom")
+            self.logger_writer.write_log()
+            self.logger_writer.write_history_log(self.metric_storage["loss"])
+
+        return self.finish_epoch_from_accumulators(
+            cblock=cblock, epoch=epoch, dataloader=dataloader
+        )
+
     @override
     def run_epoch(
         self,
@@ -992,6 +1219,11 @@ class StandardClassifierTrainer(ClassifierTrainerBase):
         epoch: int,
         dataloader: DataLoader[Any],
     ) -> dict[str, torch.Tensor]:
+        if self.use_step_graphs:
+            return self.run_epoch_with_graphs(
+                cblock=cblock, epoch=epoch, dataloader=dataloader
+            )
+
         # Init Metrics
         total_loss = torch.tensor(0.0, device=self.safe_device, dtype=self.safe_dtype)
         confusion_matrix = torch.zeros(
@@ -1112,6 +1344,8 @@ class PrototypeClassifierTrainer(ClassifierTrainerBase):
     static_class_labels: torch.Tensor
     static_input: torch.Tensor
     static_label: torch.Tensor
+
+    supports_step_graphs = True
 
     def __init__(
         self,
@@ -1383,6 +1617,168 @@ class PrototypeClassifierTrainer(ClassifierTrainerBase):
             dtype=self.safe_dtype,
         )
 
+        if self.use_step_graphs:
+            self.create_metric_accumulators()
+            self.train_graph = StepGraph(
+                lambda: self.graph_train_step(
+                    query_inputs=self.static_query_inputs,
+                    query_classes=self.static_query_classes,
+                    sample_inputs=self.static_sample_inputs,
+                    sample_classes=self.static_sample_classes,
+                    class_labels=self.static_class_labels,
+                ),
+                name="training",
+            )
+            self.eval_graph = StepGraph(
+                lambda: self.graph_eval_step(
+                    inputs=self.static_input,
+                    labels=self.static_label,
+                    class_labels=self.static_class_labels,
+                ),
+                name="validation",
+            )
+
+    def graph_train_step(
+        self,
+        query_inputs: torch.Tensor,
+        query_classes: torch.Tensor,
+        sample_inputs: torch.Tensor,
+        sample_classes: torch.Tensor,
+        class_labels: torch.Tensor,
+    ) -> None:
+        self.optimizer.zero_grad(set_to_none=False)
+        loss, outputs = self.trainer_model(
+            static_query_inputs=query_inputs,
+            static_query_classes=query_classes,
+            static_sample_inputs=sample_inputs,
+            static_sample_classes=sample_classes,
+            static_class_labels=class_labels,
+        )
+        self.optimizer_step(loss)
+        self.accumulate_metrics(
+            loss=loss.detach(),
+            logits=outputs[0].detach(),
+            label_idx=query_classes,
+        )
+
+    def graph_eval_step(
+        self,
+        inputs: torch.Tensor,
+        labels: torch.Tensor,
+        class_labels: torch.Tensor,
+    ) -> None:
+        loss, outputs = self.trainer_model(
+            static_query_inputs=inputs,
+            static_query_classes=labels,
+            static_sample_inputs=None,
+            static_sample_classes=None,
+            static_class_labels=class_labels,
+        )
+        self.accumulate_metrics(
+            loss=loss.detach(),
+            logits=outputs[0].detach(),
+            label_idx=outputs[2].detach(),
+        )
+
+    def run_epoch_with_graphs(
+        self,
+        cblock: str,
+        epoch: int,
+        dataloader: DataLoader[Any],
+    ) -> dict[str, torch.Tensor]:
+        is_train = cblock == "train"
+        self.trainer_model.train() if is_train else self.trainer_model.eval()
+        ctx = (  # pyright: ignore[reportUnknownVariableType]
+            torch.enable_grad() if is_train else torch.inference_mode()
+        )
+
+        idx_sample_end = self.config.n_classes * self.config.Ns
+        idx_query_end = self.config.n_classes * (self.config.Ns + self.config.Nq)
+
+        def to_device(x: torch.Tensor) -> torch.Tensor:
+            return x.to(self.safe_device, dtype=self.safe_dtype)
+
+        self.reset_metric_accumulators()
+        with ctx:
+            for batch in dataloader:
+                inputs = batch["input"]
+                labels = batch["labels"]
+
+                if is_train:
+                    sample_inputs = inputs[0:idx_sample_end]
+                    query_inputs = inputs[idx_sample_end:idx_query_end]
+                    sample_classes = labels[0:idx_sample_end]
+                    query_classes = labels[idx_sample_end:idx_query_end]
+                    class_labels = torch.unique(sample_classes, sorted=True)
+
+                    if (
+                        sample_inputs.size(0) == self.static_sample_inputs.size(0)
+                        and query_inputs.size(0) == self.static_query_inputs.size(0)
+                        and class_labels.size(0) == self.static_class_labels.size(0)
+                    ):
+                        self.static_sample_inputs.copy_(sample_inputs, non_blocking=True)
+                        self.static_query_inputs.copy_(query_inputs, non_blocking=True)
+                        self.static_sample_classes.copy_(
+                            sample_classes, non_blocking=True
+                        )
+                        self.static_query_classes.copy_(query_classes, non_blocking=True)
+                        self.static_class_labels.copy_(class_labels, non_blocking=True)
+                        self.train_graph()
+                    else:
+                        # A batch of a different size cannot replay the graph
+                        self.graph_train_step(
+                            query_inputs=to_device(query_inputs),
+                            query_classes=to_device(query_classes),
+                            sample_inputs=to_device(sample_inputs),
+                            sample_classes=to_device(sample_classes),
+                            class_labels=to_device(class_labels),
+                        )
+
+                    if self.scheduler is not None:
+                        self.scheduler.step()
+                else:
+                    class_labels = torch.arange(end=self.config.n_classes)
+                    if inputs.size(0) == self.static_input.size(0):
+                        self.static_input.copy_(inputs, non_blocking=True)
+                        self.static_label.copy_(labels, non_blocking=True)
+                        self.static_class_labels.copy_(class_labels, non_blocking=True)
+                        self.eval_graph()
+                    else:
+                        self.graph_eval_step(
+                            inputs=to_device(inputs),
+                            labels=to_device(labels),
+                            class_labels=to_device(class_labels),
+                        )
+
+            # Update log file
+            self.logger_writer.inc_value("bottom")
+            self.logger_writer.write_log()
+            self.logger_writer.write_history_log(self.metric_storage["loss"])
+
+        # Calculate prototypes
+        if is_train:
+            self.update_trained_prototypes(dataloader)
+
+        return self.finish_epoch_from_accumulators(
+            cblock=cblock, epoch=epoch, dataloader=dataloader
+        )
+
+    def update_trained_prototypes(self, dataloader: DataLoader[Any]) -> None:
+        self.trainer_model.eval()
+
+        trainer_model_origin = self.get_origin_model(self.trainer_model)
+        with torch.no_grad():
+            class_mean_prototypes, class_label = self.calc_trained_prototypes_batch(
+                n_classes=self.config.n_classes,
+                model=trainer_model_origin.model,
+                data_loader=dataloader,
+                device=self.safe_device,
+                dtype=self.safe_dtype,
+            )
+            trainer_model_origin.model.set_trained_prototypes(  # pyright: ignore[reportCallIssue]
+                prototypes=class_mean_prototypes, class_lables=class_label
+            )
+
     def calc_trained_prototypes_batch(
         self,
         n_classes: int,
@@ -1439,6 +1835,11 @@ class PrototypeClassifierTrainer(ClassifierTrainerBase):
         epoch: int,
         dataloader: DataLoader[Any],
     ) -> dict[str, torch.Tensor]:
+        if self.use_step_graphs:
+            return self.run_epoch_with_graphs(
+                cblock=cblock, epoch=epoch, dataloader=dataloader
+            )
+
         # Init Metrics
         total_loss = torch.tensor(0.0, device=self.safe_device, dtype=self.safe_dtype)
         confusion_matrix = torch.zeros(

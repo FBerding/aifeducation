@@ -29,6 +29,12 @@ editor_options:
 - Predictions on cuda devices always use TensorFloat-32 for matrix multiplications. Before, this
   depended on whether a model was trained before in the same session.
 - Predictions for a single case use single precision on all devices, like predictions for several cases.
+- On cuda devices, classifiers record the whole training and validation step as one CUDA graph if
+  `comp_use` resolves to compilation, DDP and AMP are not used, the optimizer is Adam, AdamW or RMSprop
+  and the learning rate scheduler is not cyclic. This reduces the training time of the default model
+  by about 70 percent. The optimizer runs in its capturable variant, so trained models differ slightly
+  from those of earlier versions. Batches of a different size, for example the last batch with
+  `drop_last = FALSE`, run without the graph. A non-finite loss raises the error at the end of the epoch.
 
 **Classifiers**
 
