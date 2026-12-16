@@ -119,7 +119,7 @@ TEClassifiersBasedOnRegular <- R6::R6Class(
                      lr_epochs = 50L,
                      optimizer = "AdamW",
                      amp = FALSE,
-                     comp_use=FALSE,
+                     comp_use = "auto",
                      comp_mode="reduce-overhead",
                      ddp_use=FALSE,
                      drop_last=TRUE,

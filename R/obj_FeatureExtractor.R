@@ -191,13 +191,15 @@ TEFeatureExtractor <- R6::R6Class(
                      lr_epochs = 50L,
                      optimizer = "AdamW",
                      amp = FALSE,
-                     comp_use=FALSE,
+                     comp_use = "auto",
                      comp_mode="reduce-overhead",
                      patience=250L,
                      ddp_use=FALSE,
                      drop_last=TRUE,
                      load_in_memory = "auto") {
       tmp_args <- get_called_args(n = 1L)
+      # TRUE and FALSE are accepted for compatibility
+      tmp_args$comp_use <- convert_comp_use(tmp_args$comp_use)
       check_all_args(args = tmp_args)
       self$check_embedding_model(data_embeddings)
 
@@ -651,7 +653,7 @@ TEFeatureExtractor <- R6::R6Class(
         features=as.integer(private$text_embedding_model["features"]),
         times=as.integer(private$text_embedding_model["times"]),
         use_amp=self$last_training$config$amp,
-        compile_model=self$last_training$config$comp_use,
+        compile_model=private$resolve_comp_use(compile_auto = FALSE),
         compile_backend=self$last_training$config$comp_backend,
         compile_mode=self$last_training$config$comp_mode,
         lr_rate = self$last_training$config$lr_rate,

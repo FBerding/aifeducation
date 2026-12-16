@@ -507,6 +507,30 @@ ModelsBasedOnTextEmbeddings <- R6::R6Class(
       }
     },
     #--------------------------------------------------------------------------
+    resolve_comp_use = function(compile_auto) {
+      # Returns whether the trainer compiles the model.
+      # Models trained with older versions store TRUE or FALSE.
+      comp_use <- self$last_training$config$comp_use
+      if (is.null(comp_use)) {
+        return(FALSE)
+      }
+      if (is.logical(comp_use)) {
+        return(isTRUE(comp_use))
+      }
+      if (comp_use == "always") {
+        return(TRUE)
+      }
+      if (comp_use == "never") {
+        return(FALSE)
+      }
+      # "auto": Compilation reduces the launch overhead on cuda devices.
+      return(
+        compile_auto &&
+          torch$cuda$is_available() &&
+          !isTRUE(self$last_training$config$ddp_use)
+      )
+    },
+    #--------------------------------------------------------------------------
     check_and_set_compiler_backend_mode = function() {
       self$last_training$config$comp_backend <- get_compiler_backend()
       self$last_training$config$comp_mode <- check_and_set_compiler_mode(

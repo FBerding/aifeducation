@@ -1085,7 +1085,7 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
         lr_min = self$last_training$config$lr_min,
         scheduler_type = self$last_training$config$lr_scheduler,
         use_amp = self$last_training$config$amp,
-        compile_model=self$last_training$config$comp_use,
+        compile_model=private$resolve_comp_use(compile_auto = TRUE),
         compile_backend=self$last_training$config$comp_backend,
         compile_mode=self$last_training$config$comp_mode,
         lr_warm_up_ratio = self$last_training$config$lr_warm_up_ratio,
@@ -1416,6 +1416,8 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
     },
     #-------------------------------------------------------------------------
     do_training = function(args) {
+      # TRUE and FALSE are accepted for compatibility
+      args$comp_use <- convert_comp_use(args$comp_use)
       # Check arguments
       check_all_args(args = args)
       private$check_target_levels(args$data_targets)

@@ -124,6 +124,22 @@ get_compiler_backend=function(){
   }
 }
 
+#' @title Convert logical values of comp_use
+#' @description Converts `TRUE` and `FALSE` to `"always"` and `"never"`. Other values are
+#' returned unchanged.
+#' @param comp_use Value of the argument `comp_use`.
+#' @return Returns `"always"`, `"never"` or `comp_use`.
+#' @family Utils Developers
+#' @noRd
+convert_comp_use <- function(comp_use) {
+  if (isTRUE(comp_use)) {
+    return("always")
+  } else if (isFALSE(comp_use)) {
+    return("never")
+  }
+  return(comp_use)
+}
+
 check_and_set_compiler_mode=function(mode,backend){
   if (backend=="inductor"){
     return(mode)

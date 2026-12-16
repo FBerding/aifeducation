@@ -43,14 +43,23 @@ get_param_dict <- function() {
   param <- list()
   #Compilation------------------------------------------------------------------
   param$comp_use<- list(
-    type = "bool",
+    type = "string",
     allow_null = FALSE,
     min = NULL,
     max = NULL,
-    allowed_values = NULL,
-    desc = "If `TRUE` model and loss are compiled to speed up training.",
-    default_value = FALSE,
-    test_values = FALSE
+    allowed_values = c("auto", "always", "never"),
+    values_desc = list(
+      auto = "Compiles classifiers if a cuda device is available and DDP is not used. TEFeatureExtractors are not compiled.",
+      always = "Always compiles the model.",
+      never = "Never compiles the model."
+    ),
+    desc = "Determines whether model and loss are compiled to speed up training. On cuda devices,
+    compilation reduces the time per training step considerably because the GPU kernels are
+    launched as a graph. Compilation takes some seconds at the start of every training run and
+    does not change the trained model. For compatibility, `TRUE` and `FALSE` are accepted and
+    treated as `\"always\"` and `\"never\"`.",
+    default_value = "auto",
+    test_values = c("auto", "never")
   )
   param$comp_mode<- list(
     type = "string",

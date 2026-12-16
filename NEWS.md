@@ -19,6 +19,10 @@ editor_options:
   default `"auto"`, the training data is loaded into memory once if it requires at most half
   of the available memory. Otherwise, the data is stored as single precision for training,
   which halves reading time. Trained models do not change.
+- Argument `comp_use` now accepts `"auto"`, `"always"` and `"never"`. The new default `"auto"`
+  compiles classifiers if a cuda device is available and DDP is not used, which reduces the time
+  per training epoch by about 40 to 60 percent. TEFeatureExtractors are not compiled with `"auto"`.
+  `TRUE` and `FALSE` are still accepted. Trained models do not change.
 
 **Classifiers**
 
