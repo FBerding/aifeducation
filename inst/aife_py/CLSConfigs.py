@@ -57,6 +57,9 @@ class BaseTrainConfig:
 
     # --- Dasaset -------------------------------------------------------
     drop_last: bool = True
+    # "auto", "always" or "never". ModelTrainerManager resolves "auto" to
+    # "always" or "never" before the trainer is created.
+    load_in_memory: str = "auto"
 
 
 @dataclass(kw_only=True)

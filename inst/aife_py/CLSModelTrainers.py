@@ -27,6 +27,7 @@ from .CLSConfigs import (
     TEFeatureExtractorTrainConfig,
 )
 from .CLSDataCollators import DistributedBatchSampler, MetaLernerBatchSampler
+from .CLSDatasets import InMemoryDataset, get_collate_fn
 from .Logger import LogWriter, ProgressLogger
 from .logging_utils import get_logger, setup_logging
 from .Losses import feature_extractor_loss, get_loss_cls_fct, get_loss_cls_pt_fct
@@ -415,6 +416,13 @@ class ModelTrainerBase(ABC):
 
         if "train" not in datasets:
             raise ValueError("Required train dataset was not loaded.")
+
+        # Read all cases once instead of converting them from Arrow in every epoch
+        if self.config.load_in_memory == "always" and not self.use_ddp:
+            self.log("Loading data sets into memory", main_only=True)
+            return {
+                split: InMemoryDataset(dataset) for split, dataset in datasets.items()
+            }
 
         return datasets
 
@@ -951,6 +959,7 @@ class StandardClassifierTrainer(ClassifierTrainerBase):
                 num_workers=0,
                 sampler=sampler,
                 shuffle=not sampler,
+                collate_fn=get_collate_fn(split_ds),
             )
         return out
 
@@ -1302,6 +1311,7 @@ class PrototypeClassifierTrainer(ClassifierTrainerBase):
             pin_memory=self.pin_memory,
             persistent_workers=False,
             batch_sampler=train_sampler,
+            collate_fn=get_collate_fn(train_ds),
         )
 
         for split_name, split_ds in self.tokenized_dataset_splits.items():
@@ -1318,6 +1328,7 @@ class PrototypeClassifierTrainer(ClassifierTrainerBase):
                 drop_last=self.config.drop_last,
                 shuffle=False,
                 sampler=sampler,
+                collate_fn=get_collate_fn(split_ds),
             )
         return out
 
@@ -1649,6 +1660,7 @@ class TEFeatureExtractorTrainer(ModelTrainerBase):
                 num_workers=0,
                 sampler=sampler,
                 shuffle=not sampler,
+                collate_fn=get_collate_fn(split_ds),
             )
 
         return out

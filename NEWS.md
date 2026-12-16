@@ -15,6 +15,10 @@ editor_options:
 - We removed the calculation of statistics for the test data set during training to speed
   up progress.
 - Vignettes are re-structured.
+- New argument `load_in_memory` for training classifiers and TEFeatureExtractors. With the
+  default `"auto"`, the training data is loaded into memory once if it requires at most half
+  of the available memory. Otherwise, the data is stored as single precision for training,
+  which halves reading time. Trained models do not change.
 
 **Classifiers**
 

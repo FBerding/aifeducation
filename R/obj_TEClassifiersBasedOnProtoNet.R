@@ -82,6 +82,7 @@ TEClassifiersBasedOnProtoNet <- R6::R6Class(
     #' @param sampling_separate `r get_param_doc_desc("sampling_separate")`
     #' @param sampling_shuffle `r get_param_doc_desc("sampling_shuffle")`
     #' @param patience `r get_param_doc_desc("patience")`
+    #' @param load_in_memory `r get_param_doc_desc("load_in_memory")`
     #' @return Function does not return a value. It changes the object into a trained classifier.
     #' @details
     #'
@@ -134,7 +135,8 @@ TEClassifiersBasedOnProtoNet <- R6::R6Class(
                      comp_mode="reduce-overhead",
                      ddp_use=FALSE,
                      drop_last=TRUE,
-                     patience=250L) {
+                     patience=250L,
+                     load_in_memory = "auto") {
       private$do_training(args = get_called_args(n = 1L))
     },
     #---------------------------------------------------------------------------
@@ -710,7 +712,8 @@ TEClassifiersBasedOnProtoNet <- R6::R6Class(
         log_top_value = log_top_value,
         log_top_total = log_top_total,
         log_top_message = log_top_message,
-        drop_last = self$last_training$config$drop_last
+        drop_last = self$last_training$config$drop_last,
+        load_in_memory = self$last_training$config$load_in_memory
       )
       trainer_manager=aife$ModelTrainerManager$ModelTrainerManager(
         model_type="ClassifierPrototype",

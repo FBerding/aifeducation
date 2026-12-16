@@ -74,6 +74,7 @@ TEClassifiersBasedOnRegular <- R6::R6Class(
     #' @param comp_mode `r get_param_doc_desc("comp_mode")`
     #' @param ddp_use `r get_param_doc_desc("ddp_use")`
     #' @param patience `r get_param_doc_desc("patience")`
+    #' @param load_in_memory `r get_param_doc_desc("load_in_memory")`
     #' @return Function does not return a value. It changes the object into a trained classifier.
     #' @details
     #'
@@ -122,7 +123,8 @@ TEClassifiersBasedOnRegular <- R6::R6Class(
                      comp_mode="reduce-overhead",
                      ddp_use=FALSE,
                      drop_last=TRUE,
-                     patience=250L) {
+                     patience=250L,
+                     load_in_memory = "auto") {
       private$do_training(args = get_called_args(n = 1L))
     }
   ),

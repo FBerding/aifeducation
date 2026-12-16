@@ -164,6 +164,7 @@ TEFeatureExtractor <- R6::R6Class(
     #' @param comp_mode `r get_param_doc_desc("comp_mode")`
     #' @param ddp_use `r get_param_doc_desc("ddp_use")`
     #' @param patience `r get_param_doc_desc("patience")`
+    #' @param load_in_memory `r get_param_doc_desc("load_in_memory")`
     #' @note This model requires that the underlying [TextEmbeddingModel] uses `pad_value=0`. If
     #' this condition is not met the pad value is switched before training.
     #' @return Function does not return a value. It changes the object into a trained classifier.
@@ -194,7 +195,8 @@ TEFeatureExtractor <- R6::R6Class(
                      comp_mode="reduce-overhead",
                      patience=250L,
                      ddp_use=FALSE,
-                     drop_last=TRUE) {
+                     drop_last=TRUE,
+                     load_in_memory = "auto") {
       tmp_args <- get_called_args(n = 1L)
       check_all_args(args = tmp_args)
       self$check_embedding_model(data_embeddings)
@@ -670,7 +672,8 @@ TEFeatureExtractor <- R6::R6Class(
         log_top_value = log_top_value,
         log_top_total = log_top_total,
         log_top_message = log_top_message,
-        drop_last = self$last_training$config$drop_last
+        drop_last = self$last_training$config$drop_last,
+        load_in_memory = self$last_training$config$load_in_memory
       )
 
       trainer_manager=aife$ModelTrainerManager$ModelTrainerManager(

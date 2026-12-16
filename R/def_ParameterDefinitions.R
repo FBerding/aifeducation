@@ -83,6 +83,25 @@ get_param_dict <- function() {
     default_value = TRUE,
     test_values = TRUE
   )
+  param$load_in_memory <- list(
+    type = "string",
+    allow_null = FALSE,
+    min = NULL,
+    max = NULL,
+    allowed_values = c("auto", "always", "never"),
+    values_desc = list(
+      auto = "Loads the data into memory if it requires at most half of the available memory.",
+      always = "Always loads the data into memory.",
+      never = "Reads the data from disk in every epoch."
+    ),
+    desc = "Determines whether the data is loaded into memory once before training. This speeds up
+    training because the data does not have to be read from disk in every epoch. If the data is not
+    loaded into memory, it is stored with single precision for training, which also speeds up reading.
+    The trained model does not depend on this setting. If `ddp_use = TRUE`, the data is never loaded
+    into memory.",
+    default_value = "auto",
+    test_values = NULL
+  )
   # General---------------------------------------------------------------------
   param$name <- list(
     type = "string",

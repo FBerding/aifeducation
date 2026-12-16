@@ -13,6 +13,9 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>
 
 
+import gc
+import os
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +29,7 @@ from .CLSConfigs import (
     StandardClassifierTrainConfig,
     TEFeatureExtractorTrainConfig,
 )
+from .CLSDatasets import convert_to_fixed_shape_float32, resolve_load_in_memory
 from .CLSModelTrainers import (
     ModelTrainerBase,
     PrototypeClassifierTrainer,
@@ -116,14 +120,33 @@ class ModelTrainerManager:
         # --- Datasets ---
         self.tokenized_dataset_dir = f"{self.tmp_dir}/tokenized_datasets"
 
+        split_datasets = {}
         for split_name in ("train", "val", "test"):
             arg_name = f"{split_name}_data"
             if arg_name in self.train_args:
                 self.reduced_train_args.pop(arg_name, None)
 
                 if self.train_args[arg_name] is not None:
-                    dataset_path = f"{self.tokenized_dataset_dir}/{split_name}_dataset"
-                    self.train_args[arg_name].save_to_disk(dataset_path)
+                    split_datasets[split_name] = self.train_args[arg_name]
+
+        # Decide once for all processes whether the trainer loads the data
+        # sets into memory. The trainer gets "always" or "never".
+        in_memory, message = resolve_load_in_memory(
+            mode=self.train_args.get("load_in_memory") or "auto",
+            datasets=list(split_datasets.values()),
+            ddp_use=self.ddp_use,
+        )
+        logger.info(message)
+        self.reduced_train_args["load_in_memory"] = "always" if in_memory else "never"
+
+        for split_name, dataset in split_datasets.items():
+            dataset_path = f"{self.tokenized_dataset_dir}/{split_name}_dataset"
+            if in_memory:
+                dataset.save_to_disk(dataset_path)
+            else:
+                # Data sets read from disk in every epoch are read faster as
+                # Array2D with float32.
+                self.save_fixed_shape_float32(dataset, dataset_path)
         # ----------------
 
         # --- Class Weights ---
@@ -132,6 +155,26 @@ class ModelTrainerManager:
                 self.reduced_train_args["class_weights"].numpy().tolist()
             )
         # ----------------
+
+    def save_fixed_shape_float32(self, dataset, dataset_path: str) -> None:
+        conversion_dir = Path(self.tmp_dir) / "dataset_conversion"
+        conversion_dir.mkdir(parents=True, exist_ok=True)
+        cache_file = conversion_dir / f"{uuid.uuid4().hex}.arrow"
+
+        converted = convert_to_fixed_shape_float32(
+            dataset=dataset,
+            cache_file_name=str(cache_file),
+        )
+        converted.save_to_disk(dataset_path)
+
+        # The cache file is only needed for writing the data set
+        del converted
+        gc.collect()
+        try:
+            if cache_file.exists():
+                os.remove(cache_file)
+        except OSError:
+            pass
 
     def do_training(self):
         self.prepare_data()

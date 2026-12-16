@@ -1107,7 +1107,8 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
         log_top_value = log_top_value,
         log_top_total = log_top_total,
         log_top_message = log_top_message,
-        drop_last = self$last_training$config$drop_last
+        drop_last = self$last_training$config$drop_last,
+        load_in_memory = self$last_training$config$load_in_memory
       )
       trainer_manager=aife$ModelTrainerManager$ModelTrainerManager(
         model_type="ClassifierStandard",
