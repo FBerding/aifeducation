@@ -36,19 +36,16 @@ def TeClassifierBatchPredict(model,dataset,batch_size):
     batch_size=batch_size,
     shuffle=False)
 
-  iteration=0
+  # Results stay on the device and are moved to the cpu once at the end.
+  # Moving every batch to the cpu would wait for the device in every batch.
+  predictions_list=[]
   for batch in predictionloader:
     inputs=batch["input"]
     inputs = inputs.to(device,dtype=dtype)
     predictions=model(inputs,prediction_mode=True)
-    
-    if iteration==0:
-      predictions_list=predictions.to("cpu")
-    else:
-      predictions_list=torch.concatenate((predictions_list,predictions.to("cpu")), axis=0, out=None)
-    iteration+=1
-  
-  return predictions_list
+    predictions_list.append(predictions)
+
+  return torch.cat(predictions_list,dim=0).to("cpu")
       
 @torch.no_grad()
 def TeProtoNetCalcPrototypes(model,embeddings_s,classes_s,batch_size,device,dtype):
@@ -116,35 +113,31 @@ def TeProtoNetClassifierBatchPredict(model,dataset,batch_size,embeddings_s,class
       device=device,
       dtype=dtype)
 
-  iteration=0
+  # Results stay on the device and are moved to the cpu once at the end.
+  # Moving every batch to the cpu would wait for the device in every batch.
+  predictions_list=[]
+  distances_list=[]
+  query_embeddings_list=[]
   for batch in predictionloader:
     inputs=batch["input"]
     inputs = inputs.to(device,dtype=dtype)
     results=TeProtoNetPredictWithPrototypes(model=model,input_q=inputs,prototypes=current_prototypes,prediction_mode=prediction_mode)
-    
+
     if prediction_mode==True:
-      if iteration==0:
-        predictions_list=results.to("cpu")
-      else:
-        predictions_list=torch.concatenate((predictions_list,results.to("cpu")), axis=0, out=None)
-      iteration+=1
+      predictions_list.append(results)
     else:
-      if iteration==0:
-        predictions_list=results[0].to("cpu")
-        distances_list=results[1].to("cpu")
-        query_classes_list="None"
-        query_embeddings_list =results[3].to("cpu")
-        prototypes=results[4].to("cpu")
-      else:
-        predictions_list=torch.concatenate((predictions_list,results[0].to("cpu")), axis=0, out=None)
-        distances_list=torch.concatenate((distances_list,results[1].to("cpu")), axis=0, out=None)
-        query_classes_list="None"
-        query_embeddings_list=torch.concatenate((query_embeddings_list,results[3].to("cpu")), axis=0, out=None)
-      iteration+=1
-        
+      predictions_list.append(results[0])
+      distances_list.append(results[1])
+      query_embeddings_list.append(results[3])
+
   if prediction_mode==False:
-    return predictions_list,distances_list,query_classes_list,query_embeddings_list,prototypes    
+    return (
+      torch.cat(predictions_list,dim=0).to("cpu"),
+      torch.cat(distances_list,dim=0).to("cpu"),
+      "None",
+      torch.cat(query_embeddings_list,dim=0).to("cpu"),
+      current_prototypes.to("cpu"))
   else:
-    return predictions_list
+    return torch.cat(predictions_list,dim=0).to("cpu")
 
 
