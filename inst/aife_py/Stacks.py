@@ -21,7 +21,6 @@ from .Layers import (
   dense_layer_with_mask,
   layer_dropout_with_mask,
   layer_zero_padding,
-  layer_unpack_and_masking,
   layer_residual_connection,
   layer_abs_positional_embedding,
   layer_tf_encoder,
@@ -173,7 +172,6 @@ class stack_recurrent_layers(torch.nn.Module):
         residual_type="None"
       )
 
-    self.unpack=layer_unpack_and_masking(sequence_length=self.times,pad_value=self.pad_value)
     # Dropout on the output of the last recurrent layer
     if self.dropout>0:
       self.dropout_layer=layer_dropout_with_mask(p=self.dropout,pad_value=self.pad_value)
@@ -189,12 +187,12 @@ class stack_recurrent_layers(torch.nn.Module):
       y=self.rec_layers(y)[0]
     else:
       y=self.bidirectional_forward(y,mask_times)
-    y,mask_times=self.unpack(y,mask_times)
     if self.rec_bidirectional==True:
       y,mask_times=self.compression_layer(y,mask_times)
     if self.dropout_layer is not None:
       y,mask_times=self.dropout_layer(y,mask_times)
     y,mask_times=self.residual_connection(x,y,mask_times)
+    y=torch.where(mask_times.unsqueeze(-1),self.pad_value,y)
     return y,mask_times
 
   def bidirectional_forward(self,x,mask_times):

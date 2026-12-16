@@ -87,14 +87,9 @@ class identity_layer(nn.Module):
         self.apply_masking = apply_masking
 
     def forward(self, x, mask_times=None):
-        if not self.apply_masking:
-            return x, mask_times
-        else:
-          if mask_times is None:
-              mask_times = torch.zeros(x.shape[:-1], dtype=torch.bool, device=x.device)      
-          mask_features = mask_times.unsqueeze(-1)
-          y = torch.where(mask_features, self.pad_value, x)
-          return y, mask_times
+        if self.apply_masking and mask_times is None:
+            mask_times = torch.zeros(x.shape[:-1], dtype=torch.bool, device=x.device)
+        return x, mask_times
 
 class LayerNorm_with_Mask(nn.Module):
     def __init__(self, times, features, pad_value, eps=1e-5):

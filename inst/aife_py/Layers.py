@@ -58,8 +58,7 @@ class layer_dropout_with_mask(torch.nn.Module):
         
   def forward(self,x,mask_times):
     y=self.dropout_layer(x)
-    y_padded=torch.where(get_FeatureMask_from_mask(mask_times,y.size(2)),self.pad_value,y)
-    return y_padded,mask_times
+    return y,mask_times
 
 
 #Residual Connection layer----------------------------------------------------
@@ -84,11 +83,11 @@ class layer_residual_connection(torch.nn.Module):
             return y, mask_times
         if self.type_mode == 1:
             z = x + y
+            z = torch.where(mask_times.unsqueeze(-1), self.pad_value, z)
         else:  # self.type_mode == 2 ("ResidualGate")
             weight = torch.sigmoid(self.gate_param)
-            z = (1.0 - weight) * x + weight * y
-        mask_features = mask_times.unsqueeze(-1)
-        z = torch.where(mask_features, self.pad_value, z)
+            dtype = torch.promote_types(x.dtype, y.dtype)
+            z = torch.lerp(x.to(dtype), y.to(dtype), weight.to(dtype))
         return z, mask_times
 
 
@@ -261,6 +260,7 @@ class dense_layer_with_mask(torch.nn.Module):
       y=self.act_fct(y)
     y,mask_times=self.dropout(x=y,mask_times=mask_times)
     y,mask_times=self.residual_connection(x=x,y=y,mask_times=mask_times)
+    y=torch.where(mask_times.unsqueeze(-1),self.pad_value,y)
     #y,mask_times=self.turning_layer(y,mask_times)
     return y,mask_times
 
@@ -564,12 +564,12 @@ class layer_mutiple_n_gram_convolution(torch.nn.Module):
       for idx, conv in enumerate(self.conv_layers):
           pad_y = torch.nn.functional.pad(x_transposed, self.padding_tuples[idx], value=0.0)
           y_layer = conv(pad_y).permute(0, 2, 1) #(B, T, n_filters)
-          y_layer = torch.where(mask_features, self.pad_value, y_layer)
           outputs.append(y_layer)
       y = torch.cat(outputs, dim=2)
       y = self.act_fct(y)
       y, mask_times = self.dropout(x=y, mask_times=mask_times)
       y, mask_times = self.residual_connection(x=x, y=y, mask_times=mask_times)
+      y = torch.where(mask_features, self.pad_value, y)
       return y, mask_times
 
 #Pack and unpack layers
@@ -707,14 +707,12 @@ class layer_tf_encoder(torch.nn.Module):
                 y = self.attention(query=x, key=x, value=x, key_padding_mask=mask_times)[0]
                 
             y = self.dropout_1(y)
-            y = torch.where(mask_features, self.pad_value, y)
             y, mask_times = self.residual_connection_1(x=x, y=y, mask_times=mask_times)
             y, mask_times = self.normalization_1(y, mask_times)
       
             proj_output, proj_mask = self.dense_1(y, mask_times)
             proj_output, proj_mask = self.dense_2(proj_output, proj_mask)
             proj_dropout = self.dropout_2(proj_output)
-            proj_dropout = torch.where(mask_features, self.pad_value, proj_dropout)
             
             output, mask_times = self.residual_connection_2(x=y, y=proj_dropout, mask_times=mask_times)
             output, mask_times = self.normalization_2(output, mask_times)
@@ -729,17 +727,16 @@ class layer_tf_encoder(torch.nn.Module):
                 y = self.attention(query=xn, key=xn, value=xn, key_padding_mask=mask_times)[0]
                 
             y = self.dropout_1(y)
-            y = torch.where(mask_features, self.pad_value, y)
             y, mask_times = self.residual_connection_1(x=x, y=y, mask_times=mask_times)
       
             yn, mask_times = self.normalization_2(y, mask_times) 
             proj_output, proj_mask = self.dense_1(yn, mask_times)
             proj_output, proj_mask = self.dense_2(proj_output, proj_mask)
             proj_dropout = self.dropout_2(proj_output)
-            proj_dropout = torch.where(mask_features, self.pad_value, proj_dropout)
             
             output, mask_times = self.residual_connection_2(x=y, y=proj_dropout, mask_times=mask_times)
-               
+        
+        output = torch.where(mask_features, self.pad_value, output)
         return output, mask_times
 
 #Merge Leyer
