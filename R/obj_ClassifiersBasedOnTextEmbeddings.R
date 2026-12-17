@@ -130,9 +130,9 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
       # If at least two cases are part of the data set---------------------------
       if (!single_prediction) {
         # Returns a data set object
+        # The format of the data set is not changed. The data is read directly from Arrow.
         prediction_data <- private$prepare_embeddings_as_dataset(newdata)
 
-        prediction_data$set_format("torch")
         predictions_prob <- aife$CLSPredictFct$TeClassifierBatchPredict(
           model = private$model,
           dataset = prediction_data,

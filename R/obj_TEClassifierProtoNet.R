@@ -152,7 +152,8 @@ TEClassifierProtoNet <- R6::R6Class(
         prediction_data_q_embeddings <- private$prepare_embeddings_as_dataset(embeddings_q)
 
         if (private$ml_framework == "pytorch") {
-          prediction_data_q_embeddings$set_format("torch")
+          # View with the torch format. The data set of the caller is not changed.
+          prediction_data_q_embeddings <- prediction_data_q_embeddings$with_format("torch")
           embeddings_and_distances <- py$TeProtoNetBatchEmbedDistance(
             model = private$model,
             dataset_q = prediction_data_q_embeddings,

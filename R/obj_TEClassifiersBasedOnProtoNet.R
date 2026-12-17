@@ -508,10 +508,10 @@ TEClassifiersBasedOnProtoNet <- R6::R6Class(
         classes_q <- NULL
       }
 
-      # Prepare data for pytorch
+      # Prepare data for pytorch. The format of the data sets is not changed.
+      # The data is read directly from Arrow.
       if (!is.null(embeddings_s)) {
         embeddings_s <- embeddings_s$get_dataset()
-        embeddings_s$set_format("torch")
       }
 
       if (!is.null(classes_s)) {
@@ -524,7 +524,6 @@ TEClassifiersBasedOnProtoNet <- R6::R6Class(
       # If at least two cases are part of the data set---------------------------
       if (!single_prediction) {
         prediction_data <- private$prepare_embeddings_as_dataset(embeddings_q)
-        prediction_data$set_format("torch")
 
         results <-aife$CLSPredictFct$TeProtoNetClassifierBatchPredict(
           model = private$model,

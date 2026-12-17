@@ -343,7 +343,8 @@ TEFeatureExtractor <- R6::R6Class(
       if (!single_prediction) {
         prepared_embeddings <- private$prepare_embeddings_as_dataset(data_embeddings)
 
-        prepared_embeddings$set_format("torch")
+        # View with the torch format. The data set of the caller is not changed.
+        prepared_embeddings <- prepared_embeddings$with_format("torch")
         reduced_tensors <- aife$Autoencoder$TeFeatureExtractorBatchExtract(
           model = private$model,
           dataset = prepared_embeddings,
