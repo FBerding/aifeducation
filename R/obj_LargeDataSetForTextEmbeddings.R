@@ -104,6 +104,68 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
       }
     },
 
+    # Method for checking if text embeddings of another object can be added to this data set.
+    # embeddings is an object of class EmbeddedText or LargeDataSetForTextEmbeddings. Embeddings can
+    # only be combined if they were created by the same TextEmbeddingModel, compressed by the same
+    # TEFeatureExtractor (or both not compressed), and use the same shape and pad value. Otherwise the
+    # embeddings are not comparable and the checks of the models using this data set would rely on
+    # wrong information.
+    check_compatibility = function(embeddings) {
+      # Values that are NULL or NA on both sides are treated as equal
+      is_same <- function(a, b) {
+        if (is.null_or_na(a) || is.null_or_na(b)) {
+          return(is.null_or_na(a) && is.null_or_na(b))
+        }
+        return(identical(as.character(a), as.character(b)))
+      }
+      describe <- function(x) {
+        if (is.null_or_na(x)) "not set" else as.character(x)
+      }
+
+      mismatches <- NULL
+
+      other_model_name <- embeddings$get_model_info()$model_name
+      if (!is_same(private$model_name, other_model_name)) {
+        mismatches <- append(mismatches, paste0(
+          "TextEmbeddingModel: ", describe(private$model_name), " vs. ", describe(other_model_name)
+        ))
+      }
+
+      this_fe <- self$get_feature_extractor_info()$model_name
+      other_fe <- embeddings$get_feature_extractor_info()$model_name
+      if (!is_same(this_fe, other_fe)) {
+        mismatches <- append(mismatches, paste0(
+          "TEFeatureExtractor: ", if (is.null_or_na(this_fe)) "not compressed" else this_fe,
+          " vs. ", if (is.null_or_na(other_fe)) "not compressed" else other_fe
+        ))
+      }
+
+      if (!is_same(self$get_times(), embeddings$get_times())) {
+        mismatches <- append(mismatches, paste0(
+          "times: ", describe(self$get_times()), " vs. ", describe(embeddings$get_times())
+        ))
+      }
+      if (!is_same(self$get_features(), embeddings$get_features())) {
+        mismatches <- append(mismatches, paste0(
+          "features: ", describe(self$get_features()), " vs. ", describe(embeddings$get_features())
+        ))
+      }
+      if (!is_same(self$get_pad_value(), embeddings$get_pad_value())) {
+        mismatches <- append(mismatches, paste0(
+          "pad value: ", describe(self$get_pad_value()), " vs. ", describe(embeddings$get_pad_value())
+        ))
+      }
+
+      if (length(mismatches) > 0L) {
+        stop(
+          "The text embeddings cannot be added because they are not compatible with this data set ",
+          "(this data set vs. new embeddings):\n",
+          paste0("* ", mismatches, collapse = "\n"),
+          call. = FALSE
+        )
+      }
+    },
+
     #-------------------------------------------------------------------------
     # This Method updates the model config in the case that new parameters have been
     # introduced
@@ -395,9 +457,11 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
     },
 
     #--------------------------------------------------------------------------
-    #' @description Method for adding new data to the data set from an `array`. Please note that the method does not
-    #'   check if cases already exist in the data set. To reduce the data set to unique cases call the method
-    #'   `reduce_to_unique_ids`.
+    #' @description Method for adding new data to the data set from an `array`. An `array` carries no information on
+    #'   the [TextEmbeddingModel] and the [TEFeatureExtractor] that created the embeddings. Please make sure that the
+    #'   embeddings were created in the same way as the embeddings of this data set and use the same pad value. Please
+    #'   note that the method does not check if cases already exist in the data set. To reduce the data set to unique
+    #'   cases call the method `reduce_to_unique_ids`.
     #' @param embedding_array `array` containing the text embeddings.
     #' @return The method does not return anything. It adds new data to the data set.
     add_embeddings_from_array = function(embedding_array) {
@@ -431,9 +495,11 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
     },
 
     #--------------------------------------------------------------------------
-    #' @description Method for adding new data to the data set from an [EmbeddedText]. Please note that the method does
-    #'   not check if cases already exist in the data set. To reduce the data set to unique cases call the method
-    #'   `reduce_to_unique_ids`.
+    #' @description Method for adding new data to the data set from an [EmbeddedText]. The embeddings must be created
+    #'   by the same [TextEmbeddingModel], compressed by the same [TEFeatureExtractor] (or not compressed), and use the
+    #'   same number of times, features, and pad value as this data set. Otherwise an error is raised. Please note that
+    #'   the method does not check if cases already exist in the data set. To reduce the data set to unique cases call
+    #'   the method `reduce_to_unique_ids`.
     #' @param EmbeddedText Object of class [EmbeddedText].
     #' @return The method does not return anything. It adds new data to the data set.
     add_embeddings_from_EmbeddedText = function(EmbeddedText) {
@@ -442,6 +508,9 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
       if (!inherits(EmbeddedText, "EmbeddedText")) {
         stop("Input must be an object of class EmbeddedText.")
       }
+
+      # The embeddings must be comparable with the embeddings of this data set
+      private$check_compatibility(EmbeddedText)
 
       # Select array
       embedding_array <- EmbeddedText$embeddings
@@ -470,31 +539,33 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
       private$add(new_dataset)
     },
     #--------------------------------------------------------------------------
-    #' @description Method for adding new data to the data set from an [LargeDataSetForTextEmbeddings]. Please note that
-    #'   the method does not check if cases already exist in the data set. To reduce the data set to unique cases call
-    #'   the method `reduce_to_unique_ids`.
+    #' @description Method for adding new data to the data set from an [LargeDataSetForTextEmbeddings]. The embeddings
+    #'   must be created by the same [TextEmbeddingModel], compressed by the same [TEFeatureExtractor] (or not
+    #'   compressed), and use the same number of times, features, and pad value as this data set. Otherwise an error is
+    #'   raised. Please note that the method does not check if cases already exist in the data set. To reduce the data
+    #'   set to unique cases call the method `reduce_to_unique_ids`.
     #' @param dataset Object of class [LargeDataSetForTextEmbeddings].
     #' @return The method does not return anything. It adds new data to the data set.
     add_embeddings_from_LargeDataSetForTextEmbeddings = function(dataset) {
       private$check_config_for_TRUE()
 
       # Argument Checking
-      check_class(object = dataset, classes = c("LargeDataSetForTextEmbeddings", allow_NULL = FALSE))
+      check_class(object = dataset, classes = "LargeDataSetForTextEmbeddings", allow_NULL = FALSE)
+
+      # The embeddings must be comparable with the embeddings of this data set
+      private$check_compatibility(dataset)
 
       # Add new data
-      if (dataset$get_text_embedding_model_name() == private$model_name) {
-        private$add(dataset$get_dataset())
-      } else {
-        stop("The underlying TextEmbeddingModel of the new dataset is not
-             identical to the TextEmbeddinModel underlying this data set.")
-      }
+      private$add(dataset$get_dataset())
     },
     #--------------------------------------------------------------------------
     #' @description Method for adding new data to the data set from an arrow data set. The data set must contain the
     #'   columns `"id"`, `"input"` and `"length"`. The column `"input"` must store the embeddings as `Array2D` with
-    #'   `float32` and the shape (times, features) of this data set. Please note that the method does not check if
-    #'   cases already exist in the data set. To reduce the data set to unique cases call the method
-    #'   `reduce_to_unique_ids`.
+    #'   `float32` and the shape (times, features) of this data set. An arrow data set carries no information on the
+    #'   [TextEmbeddingModel] and the [TEFeatureExtractor] that created the embeddings. Please make sure that the
+    #'   embeddings were created in the same way as the embeddings of this data set and use the same pad value. Please
+    #'   note that the method does not check if cases already exist in the data set. To reduce the data set to unique
+    #'   cases call the method `reduce_to_unique_ids`.
     #' @param dataset Object of class `datasets.arrow_dataset.Dataset`.
     #' @return The method does not return anything. It adds new data to the data set.
     add_embeddings_from_py_dataset = function(dataset) {

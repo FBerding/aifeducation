@@ -19,7 +19,98 @@ imdb_embeddings <- load_from_disk(paste0(root_path_general_data, "/imdb_embeddin
 imdb_embeddings <- imdb_embeddings$convert_to_LargeDataSetForTextEmbeddings()
 imdb_embeddings <- imdb_embeddings$convert_to_EmbeddedText()
 
+# Creates a configured data set with five cases of imdb_embeddings. The arguments change the
+# information on the embeddings.
+create_test_dataset <- function(model_name = imdb_embeddings$get_model_info()$model_name,
+                                pad_value = -100,
+                                feature_extractor = NULL) {
+  data_set <- LargeDataSetForTextEmbeddings$new()
+  data_set$configure(
+    model_name = model_name,
+    model_label = imdb_embeddings$get_model_info()$model_label,
+    model_date = imdb_embeddings$get_model_info()$model_date,
+    model_method = imdb_embeddings$get_model_info()$model_method,
+    model_version = imdb_embeddings$get_model_info()$model_version,
+    model_language = imdb_embeddings$get_model_info()$model_language,
+    param_seq_length = imdb_embeddings$get_model_info()$param_seq_length,
+    param_chunks = imdb_embeddings$get_model_info()$param_chunks,
+    param_features = imdb_embeddings$get_model_info()$param_features,
+    param_overlap = imdb_embeddings$get_model_info()$param_overlap,
+    param_emb_layer_min = imdb_embeddings$get_model_info()$param_emb_layer_min,
+    param_emb_layer_max = imdb_embeddings$get_model_info()$param_emb_layer_max,
+    param_emb_pool_type = imdb_embeddings$get_model_info()$param_emb_pool_type,
+    param_aggregation = imdb_embeddings$get_model_info()$param_aggregation,
+    param_pad_value = pad_value
+  )
+  if (!is.null(feature_extractor)) {
+    # Same shape as the uncompressed embeddings
+    data_set$add_feature_extractor_info(
+      model_name = feature_extractor,
+      features = imdb_embeddings$get_features(),
+      times = imdb_embeddings$get_times()
+    )
+  }
+  data_set$add_embeddings_from_array(imdb_embeddings$embeddings[1:5, , , drop = FALSE])
+  return(data_set)
+}
+
 # Start test---------------------------------------------------------------------
+test_that("LargeDataSetForTextEmbeddings - Compatibility of added embeddings", {
+  # Compatible embeddings
+  target <- create_test_dataset()
+  expect_no_error(target$add_embeddings_from_LargeDataSetForTextEmbeddings(create_test_dataset()))
+  expect_no_error(target$add_embeddings_from_EmbeddedText(create_test_dataset()$convert_to_EmbeddedText()))
+  expect_equal(target$n_rows(), 15)
+
+  # Other TextEmbeddingModel
+  other_model <- create_test_dataset(model_name = "other_model")
+  expect_error(
+    target$add_embeddings_from_LargeDataSetForTextEmbeddings(other_model),
+    regexp = "TextEmbeddingModel"
+  )
+  expect_error(
+    target$add_embeddings_from_EmbeddedText(other_model$convert_to_EmbeddedText()),
+    regexp = "TextEmbeddingModel"
+  )
+
+  # Other pad value
+  other_pad_value <- create_test_dataset(pad_value = 0)
+  expect_error(
+    target$add_embeddings_from_LargeDataSetForTextEmbeddings(other_pad_value),
+    regexp = "pad value"
+  )
+  expect_error(
+    target$add_embeddings_from_EmbeddedText(other_pad_value$convert_to_EmbeddedText()),
+    regexp = "pad value"
+  )
+
+  # Compressed vs. not compressed embeddings with the same shape
+  compressed <- create_test_dataset(feature_extractor = "extractor_a")
+  expect_error(
+    target$add_embeddings_from_LargeDataSetForTextEmbeddings(compressed),
+    regexp = "TEFeatureExtractor"
+  )
+  expect_error(
+    target$add_embeddings_from_EmbeddedText(compressed$convert_to_EmbeddedText()),
+    regexp = "TEFeatureExtractor"
+  )
+
+  # Different feature extractors with the same shape
+  expect_no_error(compressed$add_embeddings_from_LargeDataSetForTextEmbeddings(
+    create_test_dataset(feature_extractor = "extractor_a")
+  ))
+  expect_error(
+    compressed$add_embeddings_from_LargeDataSetForTextEmbeddings(
+      create_test_dataset(feature_extractor = "extractor_b")
+    ),
+    regexp = "TEFeatureExtractor"
+  )
+
+  # Nothing was added by the failed calls
+  expect_equal(target$n_rows(), 15)
+  expect_equal(compressed$n_rows(), 10)
+})
+
 test_that("LargeDataSetForTextEmbeddings - Create", {
   expect_no_error(LargeDataSetForTextEmbeddings$new())
 
