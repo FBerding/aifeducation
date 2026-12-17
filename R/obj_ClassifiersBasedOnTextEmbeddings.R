@@ -989,13 +989,15 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
 
       # Calculate number of cases to include
       bpl_inc_ratio <- current_step / self$last_training$config$pl_max_steps
-      n_cases_to_include <- nrow(new_categories) * bpl_inc_ratio
+      # The number of cases is rounded down. It can be 0 if no or only a few cases are in the
+      # desired range.
+      n_cases_to_include <- as.integer(floor(nrow(new_categories) * bpl_inc_ratio))
 
       # Order cases with increasing distance from maximal information
       new_categories <- new_categories[order(new_categories$prob, decreasing = FALSE), ]
 
       # Select the best cases
-      names_final_new_categories <- rownames(new_categories)[1L:n_cases_to_include]
+      names_final_new_categories <- rownames(new_categories)[seq_len(n_cases_to_include)]
 
       # Get the labels for these cases
       targets_pseudo_labeled <- new_categories[names_final_new_categories, 1L]
@@ -1012,7 +1014,8 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
       # get the corresponding input
       embeddings <- extract_column_from_py_dataset(unlabeled_data, "input")
       rownames(embeddings) <- extract_column_from_py_dataset(unlabeled_data, "id")
-      embeddings <- embeddings[names_final_new_categories, , ]
+      # drop = FALSE keeps three dimensions for a single case
+      embeddings <- embeddings[names_final_new_categories, , , drop = FALSE]
 
       # Return results
       pseudo_data <- list(

@@ -404,7 +404,8 @@ that a call of this method will override an existing data set in the correspondi
   \subsection{Arguments}{
     \if{html}{\out{<div class="arguments">}}
     \describe{
-      \item{\code{inputs}}{\code{array} or \code{matrix} representing the input data.}
+      \item{\code{inputs}}{\code{array} with the dimensions cases, times and features representing the input data. The row names
+must contain the ids of the cases. Named labels must be in the same order.}
       \item{\code{labels}}{\code{factor} containing the corresponding pseudo labels.}
     }
     \if{html}{\out{</div>}}
