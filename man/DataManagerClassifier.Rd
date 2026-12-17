@@ -92,8 +92,6 @@ the final training can be requested with \code{i+1}.}
   folds = 5L,
   val_size = 0.25,
   pad_value = -100L,
-  one_hot_encoding = TRUE,
-  add_matrix_map = TRUE,
   sc_methods = "knnor",
   sc_min_k = 1L,
   sc_max_k = 10L,
@@ -124,9 +122,6 @@ regluar values for computations. Thus it is not recommended to chance this value
 Default is \code{-100}. Allowed values:
 
 \ifelse{latex}{$ x <= -1$}{\ifelse{html}{\eqn{ x <= -1}}{` x <= -1`}}}
-      \item{\code{one_hot_encoding}}{\code{bool} If \code{TRUE} all labels are converted to one hot encoding.}
-      \item{\code{add_matrix_map}}{\code{bool} If \code{TRUE} all embeddings are transformed into a two dimensional matrix.
-The number of rows equals the number of cases. The number of columns equals \code{times*features}.}
       \item{\code{sc_methods}}{\code{string} containing the method for generating synthetic cases. Allowed values:
 \itemize{
 \item 'knnor'

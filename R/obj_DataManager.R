@@ -65,8 +65,6 @@ DataManagerClassifier <- R6::R6Class(
     #' @param folds `r get_param_doc_desc("folds")`
     #' @param val_size `r get_param_doc_desc("val_size")`
     #' @param class_levels `r get_param_doc_desc("class_levels")`
-    #' @param one_hot_encoding `r get_param_doc_desc("one_hot_encoding")`
-    #' @param add_matrix_map `r get_param_doc_desc("add_matrix_map")`
     #' @param sc_methods `r get_param_doc_desc("sc_methods")`
     #' @param sc_min_k `r get_param_doc_desc("sc_min_k")`
     #' @param sc_max_k `r get_param_doc_desc("sc_max_k")`
@@ -80,8 +78,6 @@ DataManagerClassifier <- R6::R6Class(
                           folds = 5L,
                           val_size = 0.25,
                           pad_value = -100L,
-                          one_hot_encoding = TRUE,
-                          add_matrix_map = TRUE,
                           sc_methods = "knnor",
                           sc_min_k = 1L,
                           sc_max_k = 10L,
@@ -89,9 +85,6 @@ DataManagerClassifier <- R6::R6Class(
                           n_cores = auto_n_cores()) {
       # Checking Prerequisites---------------------------------------------------
       check_all_args(get_called_args(n = 1L))
-
-      # Set cache dir
-      private$cache_dir <- file.path(create_and_get_tmp_dir(), paste0("dm_", generate_id(5L)))
 
       # Create Dataset-------------------------------------------------------
       private$prepare_datasets(
@@ -109,8 +102,6 @@ DataManagerClassifier <- R6::R6Class(
       # Saving Configuration-----------------------------------------------------
       self$config$n_folds <- fin_k_folds
       self$config$val_size <- val_size
-      self$config$one_hot_encoding <- one_hot_encoding
-      self$config$add_matrix_map <- add_matrix_map
       self$config$class_levels <- class_levels
       self$config$n_classes <- length(class_levels)
       self$config$features <- data_embeddings$get_features()
@@ -495,14 +486,12 @@ DataManagerClassifier <- R6::R6Class(
     #-----------------------------------------------------------------------------
   ),
   private = list(
-    cache_dir = NULL,
     labeled_ids = NULL,
     labeled_labels = NULL,
     unlabeled_ids = NULL,
     cluster = NULL,
     finalize = function() {
       private$stop_cluster()
-      unlink(x = private$cache_dir, recursive = TRUE)
       gc()
     },
     # Returns the cluster for parallel processing. The cluster is created on the first request.

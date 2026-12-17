@@ -1032,27 +1032,6 @@ get_param_dict <- function() {
     default_value = TRUE,
     test_values = NULL
   )
-  param$one_hot_encoding <- list(
-    type = "bool",
-    allow_null = FALSE,
-    min = NULL,
-    max = NULL,
-    allowed_values = NULL,
-    desc = "If `TRUE` all labels are converted to one hot encoding.",
-    default_value = NULL,
-    test_values = NULL
-  )
-  param$add_matrix_map <- list(
-    type = "bool",
-    allow_null = FALSE,
-    min = NULL,
-    max = NULL,
-    allowed_values = NULL,
-    desc = "If `TRUE` all embeddings are transformed into a two dimensional matrix.
-      The number of rows equals the number of cases. The number of columns equals `times*features`.",
-    default_value = NULL,
-    test_values = NULL
-  )
 
   # Synthetic cases-------------------------------------------------------------
   param$use_sc <- list(

@@ -50,8 +50,6 @@ for (method in methods) {
       folds = fold,
       val_size = 0.25,
       class_levels = levels(data_targets),
-      one_hot_encoding = TRUE,
-      add_matrix_map = TRUE,
       sc_methods = method,
       sc_min_k = 1,
       sc_max_k = 10,
@@ -68,8 +66,6 @@ for (method in methods) {
       config <- test_datamanager$get_config()
       expect_equal(config$n_folds, fold)
       expect_equal(config$val_size, 0.25)
-      expect_true(config$add_matrix_map)
-      expect_true(config$one_hot_encoding)
       expect_equal(config$class_levels, levels(data_targets))
       expect_equal(config$features, data_embeddings$get_features())
       expect_equal(config$times, data_embeddings$get_times())
