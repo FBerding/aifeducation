@@ -377,13 +377,13 @@ LargeDataSetForText <- R6::R6Class(
           message_middle = ".xlsx files",
           message_bottom = NA
         )
-
-        # concatenate datasets
-        new_dataset <- datasets$concatenate_datasets(dsets = list_datasets, axis = 0L)
-
-        # Add new dataset
-        private$add(new_dataset)
       }
+
+      # concatenate datasets
+      new_dataset <- datasets$concatenate_datasets(dsets = list_datasets, axis = 0L)
+
+      # Add new dataset
+      private$add(new_dataset)
     },
 
     #--------------------------------------------------------------------------

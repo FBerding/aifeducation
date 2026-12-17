@@ -463,6 +463,7 @@ EmbeddedText <- R6::R6Class(
           model_name = private$feature_extractor$model_name,
           model_label = private$feature_extractor$model_label,
           features = private$feature_extractor$features,
+          times = private$feature_extractor$times,
           method = private$feature_extractor$method,
           noise_factor = private$feature_extractor$noise_factor,
           optimizer = private$feature_extractor$optimizer
