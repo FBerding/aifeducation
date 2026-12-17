@@ -98,7 +98,7 @@ DataManagerClassifier <- R6::R6Class(
       private$create_indices_name_map()
 
       # Check for valid number of folds------------------------------------------
-      fin_k_folds <- private$check_and_calculate_number_folds(folds)
+      fin_k_folds <- private$check_and_calculate_number_folds(folds, class_levels = class_levels)
 
       # Saving Configuration-----------------------------------------------------
       self$config$n_folds <- fin_k_folds
@@ -611,9 +611,11 @@ DataManagerClassifier <- R6::R6Class(
       return(private$numpy_view(self$datasets$data_labeled)$select(as.integer(indices)))
     },
     #-------------------------------------------------------------------------
-    check_and_calculate_number_folds = function(folds) {
+    check_and_calculate_number_folds = function(folds, class_levels) {
       sample_target <- private$get_all_labels()
-      freq_cat <- table(sample_target)
+      # Count every class level. A class without labeled cases has the frequency 0.
+      freq_cat <- table(factor(sample_target, levels = seq_along(class_levels) - 1L))
+      names(freq_cat) <- class_levels
       min_freq <- min(freq_cat)
       # With a single fold all cases are part of the test sample and no cases remain for training
       if (folds < 2L) {
@@ -622,9 +624,12 @@ DataManagerClassifier <- R6::R6Class(
         )
       }
       if (min_freq < 6L) {
+        too_small <- freq_cat[freq_cat < 6L]
         stop(
-          "Frequency of the smallest category respective class is", min_freq, ". ",
-          "At least 6 cases are necessary. Consider to remove this category/class."
+          "At least 6 cases are necessary for every category/class. ",
+          "The following categories/classes have fewer cases: ",
+          paste0(names(too_small), " (", as.integer(too_small), ")", collapse = ", "), ". ",
+          "Consider to remove these categories/classes."
         )
       } else {
         if (min_freq / folds < 4L) {
