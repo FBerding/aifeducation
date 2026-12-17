@@ -1071,6 +1071,7 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
                             use_callback = TRUE,
                             log_dir = NULL,
                             class_weights= NULL,
+                            sample_weights = NULL,
                             log_write_interval = 10L,
                             log_top_value = NULL,
                             log_top_total = NULL,
@@ -1105,6 +1106,7 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
         filepath_with_loss = file.path(private$dir_checkpoint, "best_weights_with_loss.pt"),
         n_classes = as.integer(length(private$model_config$target_levels)),
         class_weights = class_weights,
+        sample_weights = if (is.null(sample_weights)) NULL else reticulate::np_array(sample_weights, dtype = "float32"),
         log_dir = log_dir,
         log_write_interval = log_write_interval,
         log_top_value = log_top_value,
@@ -1155,20 +1157,9 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
         msg = "Creating Checkpoint Directory"
       )
 
-      data_set_weights <- datasets$Dataset$from_dict(
-        reticulate::dict(list(
-          sample_weights = sample_weights
-        ))
-      )
-
-      # Select columns before adding the weights. add_column materializes data sets with an indices mapping.
-      # Selecting first restricts this copy to the necessary columns.
+      # The sample weights are passed separately and added by the ModelTrainerManager.
+      # Adding them here would copy the data set if it has an indices mapping.
       dataset_train <- train_data$select_columns(c("input", "labels"))
-      dataset_train <- dataset_train$add_column(
-        "sample_weights",
-        extract_column_from_py_dataset(data_set_weights, "sample_weights")
-      )
-
       pytorch_train_data <- dataset_train$with_format("torch")
 
       pytorch_val_data <- val_data$select_columns(c("input", "labels"))
@@ -1186,6 +1177,7 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
         val_data = pytorch_val_data,
         test_data = pytorch_test_data,
         class_weights = torch$tensor(np$array(class_weights)),
+        sample_weights = sample_weights,
         reset_model = reset_model,
         use_callback = use_callback,
         log_dir = log_dir,
@@ -1552,6 +1544,8 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
       return(class_weights)
     },
     #-------------------------------------------------------------------------
+    # Returns the weight of every case of the data set or NULL if all cases have the weight 1.
+    # Without weights the trainer uses the weight 1 for every case.
     generate_sample_weights = function(data_set) {
       if (self$last_training$config$loss_balance_sequence_length) {
         sequence_length <- extract_column_from_py_dataset(data_set, "length")
@@ -1560,16 +1554,11 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
         sample_weight_per_sequence_length <- as.vector(
           sum(abs_freq_length) / (length(abs_freq_length) * abs_freq_length)
         )
-        sequence_order <- names(abs_freq_length)
-
-        sample_weights <- vector(length = length(sequence_length))
-        for (i in seq_along(sample_weights)) {
-          idx <- which(sequence_length[i] == sequence_order)
-          sample_weights[i] <- sample_weight_per_sequence_length[idx]
-        }
+        sample_weights <- sample_weight_per_sequence_length[
+          match(as.character(sequence_length), names(abs_freq_length))
+        ]
       } else {
-        sequence_length <- extract_column_from_py_dataset(data_set, "length")
-        sample_weights <- rep.int(x = 1L, times = length(sequence_length))
+        sample_weights <- NULL
       }
       return(sample_weights)
     },
@@ -1592,25 +1581,15 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
       # Generating weights for sequence length
       sample_weights <- private$generate_sample_weights(lr_dataset)
 
-      data_set_weights <- datasets$Dataset$from_dict(
-        reticulate::dict(list(
-          sample_weights = sample_weights
-        ))
-      )
-
-      # Select columns before adding the weights. add_column materializes data sets with an indices mapping.
-      # Selecting first restricts this copy to the necessary columns.
+      # The sample weights are passed separately and added by the ModelTrainerManager.
       lr_dataset <- lr_dataset$select_columns(c("input", "labels"))
-      lr_dataset <- lr_dataset$add_column(
-        "sample_weights",
-        extract_column_from_py_dataset(data_set_weights, "sample_weights")
-      )
 
       trainer_manager=private$create_trainer_manager(
         train_data = lr_dataset,
         val_data = NULL,
         test_data = NULL,
         class_weights = torch$tensor(class_weights),
+        sample_weights = sample_weights,
         reset_model = TRUE,
         use_callback = FALSE,
         log_dir = self$last_training$config$log_dir,

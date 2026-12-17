@@ -72,6 +72,15 @@ class InMemoryDataset(torch.utils.data.Dataset):
 
         self.column_names = list(self.data.keys())
 
+    def add_column(self, name: str, values: torch.Tensor) -> None:
+        # Adds a column without copying the other columns
+        if values.size(0) != self.n_rows:
+            raise ValueError(
+                f"Column {name!r} has {values.size(0)} rows, the data set has {self.n_rows}."
+            )
+        self.data[name] = values
+        self.column_names = list(self.data.keys())
+
     def __len__(self) -> int:
         return self.n_rows
 
@@ -90,6 +99,24 @@ class InMemoryDataset(torch.utils.data.Dataset):
         if isinstance(key, str):
             return self.data[key]
         return {name: values[key] for name, values in self.data.items()}
+
+
+def add_column_to_dataset(dataset: Dataset, name: str, values: np.ndarray) -> Dataset:
+    """Adds a column to a Hugging Face data set and keeps it in the format.
+
+    Without an indices mapping only the new column is added. With an indices
+    mapping the data set is copied.
+    """
+    new_dataset = dataset.add_column(name, values)
+    format_columns = new_dataset.format["columns"]
+    if format_columns is not None and name not in format_columns:
+        new_dataset.set_format(
+            type=new_dataset.format["type"],
+            columns=[*format_columns, name],
+            output_all_columns=new_dataset.format["output_all_columns"],
+            **new_dataset.format["format_kwargs"],
+        )
+    return new_dataset
 
 
 def collate_prebatched(batch: dict[str, Any]) -> dict[str, Any]:

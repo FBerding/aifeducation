@@ -19,6 +19,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import torch
 
 from .aife_device import resolve_ddp_backend, resolve_device_dtype
@@ -29,7 +30,12 @@ from .CLSConfigs import (
     StandardClassifierTrainConfig,
     TEFeatureExtractorTrainConfig,
 )
-from .CLSDatasets import convert_to_fixed_shape_float32, resolve_load_in_memory
+from .CLSDatasets import (
+    InMemoryDataset,
+    add_column_to_dataset,
+    convert_to_fixed_shape_float32,
+    resolve_load_in_memory,
+)
 from .CLSModelTrainers import (
     ModelTrainerBase,
     PrototypeClassifierTrainer,
@@ -59,6 +65,8 @@ class ModelTrainerManager:
     tokenized_dataset_dir: str
     model_args: dict[str, Any]
     reduced_train_args: dict[str, Any]
+    # Data sets passed directly to the trainer. None if the trainer loads them from disk.
+    in_memory_datasets: dict[str, InMemoryDataset] | None
 
     def __init__(
         self,
@@ -72,6 +80,7 @@ class ModelTrainerManager:
         self.train_args = train_args
         self.reduced_train_args = self.train_args.copy()
         self.tmp_dir = tmp_dir
+        self.in_memory_datasets = None
 
         self.metric_storage_path = Path(self.tmp_dir) / "metric_storage.npz"
 
@@ -93,6 +102,7 @@ class ModelTrainerManager:
             tokenized_dataset_dir=self.tokenized_dataset_dir,
             model_args=self.model_args,
             metric_storage_path=self.metric_storage_path,
+            in_memory_datasets=self.in_memory_datasets,
         )
 
     def calc_lr_rate(self, epochs: int):
@@ -129,6 +139,12 @@ class ModelTrainerManager:
                 if self.train_args[arg_name] is not None:
                     split_datasets[split_name] = self.train_args[arg_name]
 
+        # Sample weights for the cases of the training data. They are added to
+        # the training data here and are not part of the trainer config.
+        sample_weights = self.reduced_train_args.pop("sample_weights", None)
+        if sample_weights is not None:
+            sample_weights = np.asarray(sample_weights, dtype=np.float32).reshape(-1)
+
         # Decide once for all processes whether the trainer loads the data
         # sets into memory. The trainer gets "always" or "never".
         in_memory, message = resolve_load_in_memory(
@@ -139,14 +155,29 @@ class ModelTrainerManager:
         logger.info(message)
         self.reduced_train_args["load_in_memory"] = "always" if in_memory else "never"
 
-        for split_name, dataset in split_datasets.items():
-            dataset_path = f"{self.tokenized_dataset_dir}/{split_name}_dataset"
-            if in_memory:
-                dataset.save_to_disk(dataset_path)
-            else:
+        if in_memory:
+            # Only possible without DDP. The trainer runs in this process and gets
+            # the data sets directly. Writing them to disk and reading them again
+            # is not necessary.
+            self.in_memory_datasets = {
+                split_name: InMemoryDataset(dataset)
+                for split_name, dataset in split_datasets.items()
+            }
+            if sample_weights is not None:
+                self.in_memory_datasets["train"].add_column(
+                    "sample_weights", torch.from_numpy(sample_weights)
+                )
+        else:
+            self.in_memory_datasets = None
+            for split_name, dataset in split_datasets.items():
+                dataset_path = f"{self.tokenized_dataset_dir}/{split_name}_dataset"
                 # Data sets read from disk in every epoch are read faster as
                 # Array2D with float32.
-                self.save_fixed_shape_float32(dataset, dataset_path)
+                self.save_fixed_shape_float32(
+                    dataset,
+                    dataset_path,
+                    sample_weights=sample_weights if split_name == "train" else None,
+                )
         # ----------------
 
         # --- Class Weights ---
@@ -156,7 +187,9 @@ class ModelTrainerManager:
             )
         # ----------------
 
-    def save_fixed_shape_float32(self, dataset, dataset_path: str) -> None:
+    def save_fixed_shape_float32(
+        self, dataset, dataset_path: str, sample_weights: np.ndarray | None = None
+    ) -> None:
         conversion_dir = Path(self.tmp_dir) / "dataset_conversion"
         conversion_dir.mkdir(parents=True, exist_ok=True)
         cache_file = conversion_dir / f"{uuid.uuid4().hex}.arrow"
@@ -165,6 +198,10 @@ class ModelTrainerManager:
             dataset=dataset,
             cache_file_name=str(cache_file),
         )
+        # The converted data set has no indices mapping. Adding the weights
+        # does not copy the other columns.
+        if sample_weights is not None:
+            converted = add_column_to_dataset(converted, "sample_weights", sample_weights)
         converted.save_to_disk(dataset_path)
 
         # The cache file is only needed for writing the data set
@@ -190,6 +227,7 @@ class ModelTrainerManager:
                 tokenized_dataset_dir=self.tokenized_dataset_dir,
                 model_args=self.model_args,
                 metric_storage_path=self.metric_storage_path,
+                in_memory_datasets=self.in_memory_datasets,
             )
         # If ddp should be used
         else:

@@ -174,6 +174,7 @@ class ModelTrainerBase(ABC):
         tokenized_dataset_dir: str,
         model_args: dict[str, Any],
         metric_storage_path: str,
+        in_memory_datasets: dict[str, InMemoryDataset] | None = None,
     ):
         self.runtime = runtime_context
         self.config = config
@@ -203,6 +204,7 @@ class ModelTrainerBase(ABC):
         )
 
         self.tokenized_dataset_dir = tokenized_dataset_dir
+        self.in_memory_datasets = in_memory_datasets
         self.model_args = model_args
         self.pin_memory = self.safe_device.type == "cuda"
 
@@ -429,6 +431,14 @@ class ModelTrainerBase(ABC):
         )
 
     def load_datasets(self):
+        # Data sets passed directly by the ModelTrainerManager (single process,
+        # loaded into memory). They are not written to disk.
+        if self.in_memory_datasets is not None:
+            if "train" not in self.in_memory_datasets:
+                raise ValueError("Required train dataset was not passed.")
+            self.log("Using data sets in memory", main_only=True)
+            return dict(self.in_memory_datasets)
+
         datasets: dict[str, Dataset] = {}
 
         for split in ("train", "val", "test"):
