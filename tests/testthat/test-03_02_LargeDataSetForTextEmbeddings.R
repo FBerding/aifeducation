@@ -111,6 +111,50 @@ test_that("LargeDataSetForTextEmbeddings - Compatibility of added embeddings", {
   expect_equal(compressed$n_rows(), 10)
 })
 
+test_that("LargeDataSetForTextEmbeddings - Ids with different embeddings", {
+  target <- create_test_dataset()
+
+  # The same cases can be added again
+  expect_no_error(target$add_embeddings_from_LargeDataSetForTextEmbeddings(create_test_dataset()))
+  expect_equal(target$n_rows(), 10)
+  expect_no_error(target$reduce_to_unique_ids())
+  expect_equal(target$n_rows(), 5)
+
+  # An existing id with other embeddings
+  other_embeddings <- imdb_embeddings$embeddings[6:7, , , drop = FALSE]
+  rownames(other_embeddings) <- rownames(imdb_embeddings$embeddings)[c(1, 8)]
+  expect_error(
+    target$add_embeddings_from_array(other_embeddings),
+    regexp = "different text embeddings"
+  )
+  expect_equal(target$n_rows(), 5)
+
+  # The same id with different embeddings within the new data
+  new_embeddings <- imdb_embeddings$embeddings[8:9, , , drop = FALSE]
+  rownames(new_embeddings) <- c("new_id", "new_id")
+  expect_error(
+    target$add_embeddings_from_array(new_embeddings),
+    regexp = "different text embeddings"
+  )
+  expect_equal(target$n_rows(), 5)
+
+  # Data sets loaded from disk are checked before reducing them to unique ids
+  py_dataset <- datasets$concatenate_datasets(list(
+    target$get_dataset(),
+    create_embeddings_py_dataset(
+      embeddings = other_embeddings,
+      length = rep(1, 2)
+    )
+  ))
+  tmp_dir <- file.path(root_path_results, "conflicting_ids")
+  py_dataset$save_to_disk(tmp_dir)
+  loaded <- create_test_dataset()
+  loaded$load(tmp_dir)
+  expect_equal(loaded$n_rows(), 7)
+  expect_error(loaded$reduce_to_unique_ids(), regexp = "different text embeddings")
+  expect_equal(loaded$n_rows(), 7)
+})
+
 test_that("LargeDataSetForTextEmbeddings - Create", {
   expect_no_error(LargeDataSetForTextEmbeddings$new())
 

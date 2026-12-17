@@ -303,7 +303,8 @@ model creating the embeddings.
 \if{html}{\out{<a id="method-TextEmbeddingModel-embed_large"></a>}}
 \if{latex}{\out{\hypertarget{method-TextEmbeddingModel-embed_large}{}}}
 \subsection{\code{TextEmbeddingModel$embed_large()}}{
-  Method for creating text embeddings from raw texts.
+  Method for creating text embeddings from raw texts. An id may occur several times in
+\code{text_dataset} only with identical texts. Otherwise an error is raised before the texts are embedded.
   \subsection{Usage}{
     \if{html}{\out{<div class="r">}}
     \preformatted{TextEmbeddingModel$embed_large(

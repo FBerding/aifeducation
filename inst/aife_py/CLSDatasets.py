@@ -12,6 +12,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>
 
+import hashlib
 from typing import Any
 
 import numpy as np
@@ -384,6 +385,40 @@ def ensure_embeddings_format(dataset: Dataset, cache_file_name: str) -> Dataset:
     if not is_embeddings_format(converted):
         raise ValueError("The column input could not be converted to Array2D with float32.")
     return converted
+
+
+def _select_rows(dataset: Dataset, indices: Any) -> Dataset:
+    if indices is None:
+        return dataset
+    return dataset.select([int(i) for i in np.atleast_1d(np.asarray(indices))])
+
+
+def get_row_hashes(
+    dataset: Dataset, indices: Any = None, column: str = "input", batch_size: int = 1000
+) -> list[str]:
+    """Hash of the embeddings of every row as a string with 16 hexadecimal digits.
+
+    Rows with identical embeddings get the same hash. The rows are read batch by
+    batch. indices selects the rows (zero based). Without indices all rows are
+    used. Negative zeros are treated like zeros.
+    """
+    selection = _select_rows(dataset, indices).with_format("numpy", columns=[column])
+    hashes = []
+    for start in range(0, len(selection), batch_size):
+        values = np.asarray(selection[start : start + batch_size][column], dtype=np.float32)
+        values = np.ascontiguousarray(values + np.float32(0.0))
+        for row in values:
+            hashes.append(hashlib.blake2b(row.tobytes(), digest_size=8).hexdigest())
+    return hashes
+
+
+def are_rows_identical(dataset: Dataset, indices: Any, column: str = "input") -> bool:
+    """True if all selected rows (zero based) have identical embeddings."""
+    selection = _select_rows(dataset, indices).with_format("numpy", columns=[column])
+    values = np.asarray(selection[:][column], dtype=np.float32) + np.float32(0.0)
+    if len(values) < 2:
+        return True
+    return bool(np.all(values == values[0]))
 
 
 class EmbeddingsDatasetWriter:

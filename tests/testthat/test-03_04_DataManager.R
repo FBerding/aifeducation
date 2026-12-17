@@ -42,6 +42,116 @@ methods <- c("knnor")
 datasets$disable_progress_bars()
 
 # Start Tests-------------------------------------------------------------------
+test_that("DataManager - duplicated cases", {
+  base_embeddings <- data_embeddings$convert_to_LargeDataSetForTextEmbeddings()$convert_to_EmbeddedText()
+  base_ids <- rownames(base_embeddings$embeddings)
+  labeled_ids <- base_ids[!is.na(data_targets[base_ids])]
+  unlabeled_ids <- base_ids[is.na(data_targets[base_ids])]
+  other_label <- function(id) {
+    setdiff(levels(data_targets), as.character(data_targets[id]))[1]
+  }
+
+  # Adds copies of the cases source_ids with the ids new_ids
+  extend_embeddings <- function(source_ids, new_ids) {
+    extended <- base_embeddings$clone(deep = TRUE)
+    embeddings <- extended$embeddings[c(base_ids, source_ids), , , drop = FALSE]
+    rownames(embeddings) <- c(base_ids, new_ids)
+    extended$embeddings <- embeddings
+    return(extended)
+  }
+  extend_targets <- function(labels, new_ids) {
+    extended <- factor(
+      c(as.character(data_targets), labels),
+      levels = levels(data_targets)
+    )
+    names(extended) <- c(names(data_targets), new_ids)
+    return(extended)
+  }
+  create_data_manager <- function(embeddings, targets) {
+    DataManagerClassifier$new(
+      data_embeddings = embeddings,
+      data_targets = targets,
+      folds = 2,
+      val_size = 0.25,
+      class_levels = levels(data_targets),
+      sc_methods = "knnor",
+      sc_min_k = 1,
+      sc_max_k = 10,
+      trace = FALSE,
+      n_cores = 1,
+      pad_value = -100
+    )
+  }
+  labeled_hashes <- function(data_manager) {
+    get_embedding_hashes(data_manager$datasets$data_labeled)
+  }
+  unlabeled_hashes <- function(data_manager) {
+    get_embedding_hashes(data_manager$datasets$data_unlabeled)
+  }
+
+  reference <- create_data_manager(base_embeddings, data_targets)
+  n_labeled <- reference$datasets$data_labeled$num_rows
+  n_unlabeled <- reference$datasets$data_unlabeled$num_rows
+
+  # Copy of a labeled case with the same label: only one case is used
+  data_manager <- create_data_manager(
+    extend_embeddings(labeled_ids[1], "copy_same_label"),
+    extend_targets(as.character(data_targets[labeled_ids[1]]), "copy_same_label")
+  )
+  expect_equal(data_manager$datasets$data_labeled$num_rows, n_labeled)
+  expect_false(anyDuplicated(labeled_hashes(data_manager)) > 0)
+
+  # Copy of a labeled case without label: the copy is not used as unlabeled case
+  data_manager <- create_data_manager(
+    extend_embeddings(labeled_ids[2], "copy_unlabeled"),
+    data_targets
+  )
+  expect_equal(data_manager$datasets$data_labeled$num_rows, n_labeled)
+  expect_equal(data_manager$datasets$data_unlabeled$num_rows, n_unlabeled)
+  expect_false(any(unlabeled_hashes(data_manager) %in% labeled_hashes(data_manager)))
+
+  # Copies of an unlabeled case: only one case is used
+  data_manager <- create_data_manager(
+    extend_embeddings(c(unlabeled_ids[1], unlabeled_ids[1]), c("copy_1", "copy_2")),
+    data_targets
+  )
+  expect_equal(data_manager$datasets$data_unlabeled$num_rows, n_unlabeled)
+  expect_false(anyDuplicated(unlabeled_hashes(data_manager)) > 0)
+
+  # Copy of a labeled case with another label: all cases of the group are excluded
+  expect_warning(
+    data_manager <- create_data_manager(
+      extend_embeddings(c(labeled_ids[3], labeled_ids[3]), c("copy_other_label", "copy_no_label")),
+      extend_targets(other_label(labeled_ids[3]), "copy_other_label")
+    ),
+    regexp = "identical text embeddings but different labels"
+  )
+  expect_equal(data_manager$datasets$data_labeled$num_rows, n_labeled - 1)
+  expect_equal(data_manager$datasets$data_unlabeled$num_rows, n_unlabeled)
+  removed_hash <- get_embedding_hashes(reference$datasets$data_labeled)[
+    reference$name_idx$labeled_data[labeled_ids[3]] + 1
+  ]
+  expect_false(removed_hash %in% c(labeled_hashes(data_manager), unlabeled_hashes(data_manager)))
+
+  # The same id with different labels
+  expect_error(
+    create_data_manager(
+      base_embeddings,
+      extend_targets(other_label(labeled_ids[4]), labeled_ids[4])
+    ),
+    regexp = "different labels"
+  )
+
+  # The same id with different embeddings
+  expect_error(
+    create_data_manager(
+      extend_embeddings(labeled_ids[5], labeled_ids[6]),
+      data_targets
+    ),
+    regexp = "different text embeddings"
+  )
+})
+
 for (method in methods) {
   for (fold in folds) {
     test_datamanager <- DataManagerClassifier$new(

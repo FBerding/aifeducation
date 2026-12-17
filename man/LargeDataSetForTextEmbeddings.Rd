@@ -50,6 +50,7 @@ Other Data Management:
     \item \href{#method-LargeDataSetForTextEmbeddings-add_embeddings_from_EmbeddedText}{\code{LargeDataSetForTextEmbeddings$add_embeddings_from_EmbeddedText()}}
     \item \href{#method-LargeDataSetForTextEmbeddings-add_embeddings_from_LargeDataSetForTextEmbeddings}{\code{LargeDataSetForTextEmbeddings$add_embeddings_from_LargeDataSetForTextEmbeddings()}}
     \item \href{#method-LargeDataSetForTextEmbeddings-add_embeddings_from_py_dataset}{\code{LargeDataSetForTextEmbeddings$add_embeddings_from_py_dataset()}}
+    \item \href{#method-LargeDataSetForTextEmbeddings-reduce_to_unique_ids}{\code{LargeDataSetForTextEmbeddings$reduce_to_unique_ids()}}
     \item \href{#method-LargeDataSetForTextEmbeddings-load}{\code{LargeDataSetForTextEmbeddings$load()}}
     \item \href{#method-LargeDataSetForTextEmbeddings-convert_to_EmbeddedText}{\code{LargeDataSetForTextEmbeddings$convert_to_EmbeddedText()}}
     \item \href{#method-LargeDataSetForTextEmbeddings-print}{\code{LargeDataSetForTextEmbeddings$print()}}
@@ -66,7 +67,6 @@ Other Data Management:
   <li><span class="pkg-link" data-pkg="aifeducation" data-topic="LargeDataSetBase" data-id="get_package_versions"><a href='../../aifeducation/html/LargeDataSetBase.html#method-LargeDataSetBase-get_package_versions'><code>LargeDataSetBase$get_package_versions()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="aifeducation" data-topic="LargeDataSetBase" data-id="n_cols"><a href='../../aifeducation/html/LargeDataSetBase.html#method-LargeDataSetBase-n_cols'><code>LargeDataSetBase$n_cols()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="aifeducation" data-topic="LargeDataSetBase" data-id="n_rows"><a href='../../aifeducation/html/LargeDataSetBase.html#method-LargeDataSetBase-n_rows'><code>LargeDataSetBase$n_rows()</code></a></span></li>
-  <li><span class="pkg-link" data-pkg="aifeducation" data-topic="LargeDataSetBase" data-id="reduce_to_unique_ids"><a href='../../aifeducation/html/LargeDataSetBase.html#method-LargeDataSetBase-reduce_to_unique_ids'><code>LargeDataSetBase$reduce_to_unique_ids()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="aifeducation" data-topic="LargeDataSetBase" data-id="save"><a href='../../aifeducation/html/LargeDataSetBase.html#method-LargeDataSetBase-save'><code>LargeDataSetBase$save()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="aifeducation" data-topic="LargeDataSetBase" data-id="select"><a href='../../aifeducation/html/LargeDataSetBase.html#method-LargeDataSetBase-select'><code>LargeDataSetBase$select()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="aifeducation" data-topic="LargeDataSetBase" data-id="set_package_versions"><a href='../../aifeducation/html/LargeDataSetBase.html#method-LargeDataSetBase-set_package_versions'><code>LargeDataSetBase$set_package_versions()</code></a></span></li>
@@ -356,9 +356,9 @@ before a \link{TEFeatureExtractor}) is applied.
 \subsection{\code{LargeDataSetForTextEmbeddings$add_embeddings_from_array()}}{
   Method for adding new data to the data set from an \code{array}. An \code{array} carries no information on
 the \link{TextEmbeddingModel} and the \link{TEFeatureExtractor} that created the embeddings. Please make sure that the
-embeddings were created in the same way as the embeddings of this data set and use the same pad value. Please
-note that the method does not check if cases already exist in the data set. To reduce the data set to unique
-cases call the method \code{reduce_to_unique_ids}.
+embeddings were created in the same way as the embeddings of this data set and use the same pad value. An id
+may occur several times only with identical text embeddings. Otherwise an error is raised and nothing is
+added. To reduce the data set to unique cases call the method \code{reduce_to_unique_ids}.
   \subsection{Usage}{
     \if{html}{\out{<div class="r">}}
     \preformatted{LargeDataSetForTextEmbeddings$add_embeddings_from_array(embedding_array)}
@@ -382,9 +382,9 @@ cases call the method \code{reduce_to_unique_ids}.
 \subsection{\code{LargeDataSetForTextEmbeddings$add_embeddings_from_EmbeddedText()}}{
   Method for adding new data to the data set from an \link{EmbeddedText}. The embeddings must be created
 by the same \link{TextEmbeddingModel}, compressed by the same \link{TEFeatureExtractor} (or not compressed), and use the
-same number of times, features, and pad value as this data set. Otherwise an error is raised. Please note that
-the method does not check if cases already exist in the data set. To reduce the data set to unique cases call
-the method \code{reduce_to_unique_ids}.
+same number of times, features, and pad value as this data set. Otherwise an error is raised. An id may occur
+several times only with identical text embeddings. Otherwise an error is raised and nothing is added. To
+reduce the data set to unique cases call the method \code{reduce_to_unique_ids}.
   \subsection{Usage}{
     \if{html}{\out{<div class="r">}}
     \preformatted{LargeDataSetForTextEmbeddings$add_embeddings_from_EmbeddedText(EmbeddedText)}
@@ -409,8 +409,8 @@ the method \code{reduce_to_unique_ids}.
   Method for adding new data to the data set from an \link{LargeDataSetForTextEmbeddings}. The embeddings
 must be created by the same \link{TextEmbeddingModel}, compressed by the same \link{TEFeatureExtractor} (or not
 compressed), and use the same number of times, features, and pad value as this data set. Otherwise an error is
-raised. Please note that the method does not check if cases already exist in the data set. To reduce the data
-set to unique cases call the method \code{reduce_to_unique_ids}.
+raised. An id may occur several times only with identical text embeddings. Otherwise an error is raised and
+nothing is added. To reduce the data set to unique cases call the method \code{reduce_to_unique_ids}.
   \subsection{Usage}{
     \if{html}{\out{<div class="r">}}
     \preformatted{LargeDataSetForTextEmbeddings$add_embeddings_from_LargeDataSetForTextEmbeddings(
@@ -438,9 +438,9 @@ set to unique cases call the method \code{reduce_to_unique_ids}.
 columns \code{"id"}, \code{"input"} and \code{"length"}. The column \code{"input"} must store the embeddings as \code{Array2D} with
 \code{float32} and the shape (times, features) of this data set. An arrow data set carries no information on the
 \link{TextEmbeddingModel} and the \link{TEFeatureExtractor} that created the embeddings. Please make sure that the
-embeddings were created in the same way as the embeddings of this data set and use the same pad value. Please
-note that the method does not check if cases already exist in the data set. To reduce the data set to unique
-cases call the method \code{reduce_to_unique_ids}.
+embeddings were created in the same way as the embeddings of this data set and use the same pad value. An id
+may occur several times only with identical text embeddings. Otherwise an error is raised and nothing is
+added. To reduce the data set to unique cases call the method \code{reduce_to_unique_ids}.
   \subsection{Usage}{
     \if{html}{\out{<div class="r">}}
     \preformatted{LargeDataSetForTextEmbeddings$add_embeddings_from_py_dataset(dataset)}
@@ -455,6 +455,25 @@ cases call the method \code{reduce_to_unique_ids}.
   }
   \subsection{Returns}{
     The method does not return anything. It adds new data to the data set.
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-LargeDataSetForTextEmbeddings-reduce_to_unique_ids"></a>}}
+\if{latex}{\out{\hypertarget{method-LargeDataSetForTextEmbeddings-reduce_to_unique_ids}{}}}
+\subsection{\code{LargeDataSetForTextEmbeddings$reduce_to_unique_ids()}}{
+  Reduces the data set to a data set containing only unique ids. In the case an id exists multiple
+times in the data set the first case remains in the data set. The other cases are dropped. An id may only occur
+several times with identical text embeddings. Otherwise an error is raised and the data set is not changed.
+
+\strong{Attention} Calling this method will change the data set in place.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{LargeDataSetForTextEmbeddings$reduce_to_unique_ids()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    Method does not return anything. It changes the data set of this object in place.
   }
 }
 

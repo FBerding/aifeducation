@@ -59,7 +59,19 @@ DataManagerClassifier <- R6::R6Class(
     #'   the final training can be requested with `i+1`.
     samples = NULL,
 
-    #' @description Creating a new instance of this class.
+    #' @description Creating a new instance of this class. The cases are checked and cleaned before the samples are
+    #'   created:
+    #'
+    #'   * An id that occurs several times with different text embeddings or with different labels raises an error.
+    #'   * An id that occurs several times with identical text embeddings and the same label is used once.
+    #'   * Cases with a label that is not part of `class_levels` are excluded with a warning.
+    #'   * Cases with identical text embeddings but different ids represent the same text. If all labeled cases of
+    #'     such a group have the same label, only the first labeled case is used. If they have different labels, all
+    #'     cases of the group are excluded with a warning. If the group contains only unlabeled cases, only the first
+    #'     case is used. Unlabeled cases with the same text embeddings as a labeled case are not used. Thus, the same
+    #'     text cannot be part of the training and the test data of a fold and does not get a pseudo label.
+    #'
+    #'   If `trace = TRUE` a message reports the number of cases and the number of cases taken over.
     #' @param data_embeddings `r get_param_doc_desc("data_embeddings")`
     #' @param data_targets `r get_param_doc_desc("data_targets")`
     #' @param folds `r get_param_doc_desc("folds")`
@@ -551,17 +563,49 @@ DataManagerClassifier <- R6::R6Class(
       }
 
       n_init_cases <- data_set_embeddings$num_rows
-      ids <- extract_column_from_py_dataset(data_set_embeddings, "id")
+      ids <- as.character(extract_column_from_py_dataset(data_set_embeddings, "id"))
+
+      # An id may occur several times only with identical embeddings. Otherwise it is not clear
+      # which embeddings belong to the label of the id.
+      conflicting_ids <- get_ids_with_different_embeddings(
+        py_datasets = list(data_set_embeddings),
+        ids_list = list(ids)
+      )
+      if (length(conflicting_ids) > 0L) {
+        stop_ids_with_different_embeddings(conflicting_ids)
+      }
+
+      # An id may occur several times in the labels only with the same label. Otherwise it is not
+      # clear which label belongs to the case.
+      target_values <- as.character(data_targets)
+      target_names <- names(data_targets)
+      if (anyDuplicated(target_names) > 0L) {
+        duplicated_names <- unique(target_names[duplicated(target_names)])
+        rows <- which(target_names %in% duplicated_names)
+        n_labels <- tapply(
+          ifelse(is.na(target_values[rows]), "<NA>", target_values[rows]),
+          target_names[rows],
+          function(x) length(unique(x))
+        )
+        conflicting_names <- names(n_labels)[n_labels > 1L]
+        if (length(conflicting_names) > 0L) {
+          stop(
+            length(conflicting_names), " id(s) occur several times with different labels. ",
+            "It is not clear which label belongs to these ids. Please provide unique ids: ",
+            paste(utils::head(conflicting_names, 10L), collapse = ", "),
+            if (length(conflicting_names) > 10L) ", ..." else "",
+            call. = FALSE
+          )
+        }
+      }
 
       # Convert labels to the zero based index of the class levels. A label that is not
       # part of the class levels is invalid. These cases are neither labeled nor unlabeled.
       # Otherwise they would be used as unlabeled data and could get pseudo labels.
-      target_values <- as.character(data_targets)
       target_codes <- match(target_values, class_levels) - 1L
       is_invalid <- !is.na(target_values) & is.na(target_codes)
       is_valid <- !is.na(target_codes)
 
-      target_names <- names(data_targets)
       data_targets <- target_codes[is_valid]
       names(data_targets) <- target_names[is_valid]
       invalid_ids <- setdiff(target_names[is_invalid], names(data_targets))
@@ -593,11 +637,33 @@ DataManagerClassifier <- R6::R6Class(
       )
       data_set_embeddings <- data_set_embeddings$add_column("labels", labels_column)
 
-      # Reduce to unique ids (first occurrence) and get indices for labeled-unlabeled split.
-      # Both are realized with a single selection per subset.
+      # Reduce to unique ids (first occurrence). The embeddings of these duplicates are identical.
       is_unique <- !duplicated(ids)
-      indices_unlabeled <- which(is_unique & is.na(class_vector) & !is_excluded) - 1L
-      indices_labeled <- which(is_unique & !is.na(class_vector)) - 1L
+      is_candidate <- is_unique & !is_excluded
+
+      # Cases with identical embeddings but different ids represent the same text. Otherwise the
+      # same text could be part of the training and the test data of a fold.
+      duplicates <- private$find_duplicated_embeddings(
+        data_set_embeddings = data_set_embeddings,
+        rows = which(is_candidate),
+        labels = class_vector[is_candidate]
+      )
+      is_removed <- seq_along(ids) %in% duplicates$removed_rows
+
+      if (length(duplicates$conflicting_rows) > 0L) {
+        conflicting_ids <- ids[duplicates$conflicting_rows]
+        warning(
+          length(conflicting_ids), " case(s) have identical text embeddings but different labels. ",
+          "These cases and the unlabeled cases with the same text embeddings are excluded: ",
+          paste(utils::head(conflicting_ids, 10L), collapse = ", "),
+          if (length(conflicting_ids) > 10L) ", ..." else "",
+          call. = FALSE
+        )
+      }
+
+      # Indices for the labeled-unlabeled split. Both are realized with a single selection per subset.
+      indices_unlabeled <- which(is_candidate & !is_removed & is.na(class_vector)) - 1L
+      indices_labeled <- which(is_candidate & !is_removed & !is.na(class_vector)) - 1L
 
       # Split data
       self$datasets$data_labeled <- data_set_embeddings$select(as.integer(indices_labeled))
@@ -620,12 +686,90 @@ DataManagerClassifier <- R6::R6Class(
 
       # Report numbers
       if (trace) {
+        n_labeled <- sum(is_candidate & !is.na(class_vector))
+        n_unlabeled <- sum(is_candidate & is.na(class_vector))
         message(
           get_time_stamp(),
-          " Total Cases: ", n_init_cases,
-          " Labeled Cases: ", length(indices_labeled)
+          " Cases: ", n_init_cases,
+          " | Labeled: ", n_labeled,
+          " | Unlabeled: ", n_unlabeled,
+          " | Duplicated ids: ", sum(!is_unique),
+          " | Invalid labels: ", sum(is_unique & is_excluded)
+        )
+        message(
+          get_time_stamp(),
+          " Removed cases with identical text embeddings: ",
+          duplicates$n_labeled_duplicates, " labeled (same label), ",
+          length(duplicates$conflicting_rows), " labeled (different labels, ",
+          duplicates$n_conflicting_groups, " group(s)), ",
+          duplicates$n_unlabeled_duplicates, " unlabeled"
+        )
+        message(
+          get_time_stamp(),
+          " Cases taken over: ", length(indices_labeled), " labeled, ",
+          length(indices_unlabeled), " unlabeled"
         )
       }
+    },
+    #--------------------------------------------------------------------------
+    # Searches for cases with identical text embeddings. rows are the one based rows of the data set
+    # that are considered. labels contains the label of every row (NA for unlabeled cases).
+    # For every group of cases with identical embeddings:
+    # * One label: the first labeled case is kept. All other cases are removed.
+    # * Different labels: all cases are removed.
+    # * Only unlabeled cases: the first case is kept. All other cases are removed.
+    # Returns a list with the one based rows to remove, the rows of labeled cases with conflicting labels,
+    # and the numbers of removed cases.
+    find_duplicated_embeddings = function(data_set_embeddings, rows, labels) {
+      results <- list(
+        removed_rows = integer(0L),
+        conflicting_rows = integer(0L),
+        n_labeled_duplicates = 0L,
+        n_unlabeled_duplicates = 0L,
+        n_conflicting_groups = 0L
+      )
+      if (length(rows) < 2L) {
+        return(results)
+      }
+
+      hashes <- get_embedding_hashes(data_set_embeddings, indices = rows - 1L)
+      if (!anyDuplicated(hashes)) {
+        return(results)
+      }
+      # Positions of the cases of every group with more than one case in the order of the rows
+      groups <- split(seq_along(hashes), hashes)
+      groups <- groups[lengths(groups) > 1L]
+
+      for (in_group in groups) {
+        group_rows <- rows[in_group]
+        # Equal hashes are checked for identical embeddings. Cases are never removed because of a
+        # collision of the hashes.
+        if (!are_embeddings_identical(data_set_embeddings, group_rows - 1L)) {
+          next
+        }
+        group_labels <- labels[in_group]
+        is_labeled <- !is.na(group_labels)
+
+        if (!any(is_labeled)) {
+          # Only unlabeled cases. The first case is kept.
+          removed <- group_rows[-1L]
+          results$n_unlabeled_duplicates <- results$n_unlabeled_duplicates + length(removed)
+        } else if (length(unique(group_labels[is_labeled])) == 1L) {
+          # One label. The first labeled case is kept.
+          kept <- group_rows[is_labeled][1L]
+          removed <- setdiff(group_rows, kept)
+          results$n_labeled_duplicates <- results$n_labeled_duplicates + sum(is_labeled) - 1L
+          results$n_unlabeled_duplicates <- results$n_unlabeled_duplicates + sum(!is_labeled)
+        } else {
+          # Different labels. All cases are removed.
+          removed <- group_rows
+          results$conflicting_rows <- c(results$conflicting_rows, group_rows[is_labeled])
+          results$n_conflicting_groups <- results$n_conflicting_groups + 1L
+          results$n_unlabeled_duplicates <- results$n_unlabeled_duplicates + sum(!is_labeled)
+        }
+        results$removed_rows <- c(results$removed_rows, removed)
+      }
+      return(results)
     },
     #--------------------------------------------------------------------------
     get_all_labels = function() {

@@ -1438,6 +1438,20 @@ classifier$count_parameter()
 
 To start training your classifier, call the `train` method and provide the text embeddings to `data_embeddings` and the categories/classes as target data to `data_targets`. Please note that data_targets expects a *named* `factor` where the names correspond to the IDs of the corresponding text embeddings. Text embeddings and target data that cannot be matched are omitted from training.
 
+Before training, duplicated cases are handled as follows:
+
+-   An ID that occurs several times with different text embeddings or
+    with different labels stops the training with an error.
+-   Cases with identical text embeddings but different IDs represent the
+    same text. If they have the same label, only one of these cases is
+    used. If they have different labels, all of these cases are excluded
+    with a warning. Unlabeled cases with the same text embeddings as
+    another case are not used.
+
+Thus, the same text cannot be part of the training and the test data at
+the same time. With `trace = TRUE`, a message reports the number of cases
+and the number of cases used for training.
+
 ```{r classifier$train, include = TRUE, eval = TRUE}
 classifier$train(
   data_embeddings = review_embeddings,

@@ -490,7 +490,8 @@ TextEmbeddingModel <- R6::R6Class(
       }
     },
     #--------------------------------------------------------------------------
-    #' @description Method for creating text embeddings from raw texts.
+    #' @description Method for creating text embeddings from raw texts. An id may occur several times in
+    #'   `text_dataset` only with identical texts. Otherwise an error is raised before the texts are embedded.
     #'
     #' @param text_dataset `r get_param_doc_desc("text_dataset")`
     #' @param batch_size `r get_param_doc_desc("batch_size")`
@@ -507,6 +508,27 @@ TextEmbeddingModel <- R6::R6Class(
       check_class(object = text_dataset, classes = c("LargeDataSetForText", allow_NULL = FALSE))
       check_type(object = batch_size, type = "int", FALSE)
       check_type(object = trace, type = "bool", FALSE)
+
+      # An id may occur several times only with identical texts. Otherwise the resulting data set of
+      # text embeddings would contain ids with different embeddings and could not be created. The
+      # check takes place before embedding the texts. Only the texts of duplicated ids are read.
+      text_ids <- as.character(text_dataset$get_ids())
+      duplicated_ids <- unique(text_ids[duplicated(text_ids)])
+      if (length(duplicated_ids) > 0L) {
+        rows <- which(text_ids %in% duplicated_ids)
+        texts <- extract_column_from_py_dataset(text_dataset$select(rows - 1L), "text")
+        n_texts <- tapply(texts, text_ids[rows], function(x) length(unique(x)))
+        conflicting_ids <- names(n_texts)[n_texts > 1L]
+        if (length(conflicting_ids) > 0L) {
+          stop(
+            length(conflicting_ids), " id(s) occur several times with different texts. ",
+            "It is not clear which text belongs to these ids. Please provide unique ids: ",
+            paste(utils::head(conflicting_ids, 10L), collapse = ", "),
+            if (length(conflicting_ids) > 10L) ", ..." else "",
+            call. = FALSE
+          )
+        }
+      }
 
       # Get total number of batches for the loop
       total_number_of_bachtes <- ceiling(text_dataset$n_rows() / batch_size)

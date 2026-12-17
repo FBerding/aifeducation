@@ -82,7 +82,20 @@ the final training can be requested with \code{i+1}.}
 \if{html}{\out{<a id="method-DataManagerClassifier-initialize"></a>}}
 \if{latex}{\out{\hypertarget{method-DataManagerClassifier-initialize}{}}}
 \subsection{\code{DataManagerClassifier$new()}}{
-  Creating a new instance of this class.
+  Creating a new instance of this class. The cases are checked and cleaned before the samples are
+created:
+\itemize{
+\item An id that occurs several times with different text embeddings or with different labels raises an error.
+\item An id that occurs several times with identical text embeddings and the same label is used once.
+\item Cases with a label that is not part of \code{class_levels} are excluded with a warning.
+\item Cases with identical text embeddings but different ids represent the same text. If all labeled cases of
+such a group have the same label, only the first labeled case is used. If they have different labels, all
+cases of the group are excluded with a warning. If the group contains only unlabeled cases, only the first
+case is used. Unlabeled cases with the same text embeddings as a labeled case are not used. Thus, the same
+text cannot be part of the training and the test data of a fold and does not get a pseudo label.
+}
+
+If \code{trace = TRUE} a message reports the number of cases and the number of cases taken over.
   \subsection{Usage}{
     \if{html}{\out{<div class="r">}}
     \preformatted{DataManagerClassifier$new(

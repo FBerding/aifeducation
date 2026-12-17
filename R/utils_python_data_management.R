@@ -95,6 +95,100 @@ create_embeddings_py_dataset <- function(embeddings, length = NULL, labels = NUL
   )
 }
 
+#' @title Hashes of text embeddings
+#' @description Function calculates a hash for the embeddings of every selected row of a data set. Rows with identical
+#'   embeddings get the same hash. The rows are read batch by batch.
+#'
+#' @param py_dataset Object of class `datasets.arrow_dataset.Dataset` with the column `"input"`.
+#' @param indices `vector` of zero based row indices or `NULL` for all rows.
+#' @return Returns a `vector` of `string`s with one hash for every selected row.
+#'
+#' @family Utils Python Data Management Developers
+#' @keywords internal
+#' @noRd
+get_embedding_hashes <- function(py_dataset, indices = NULL) {
+  if (!is.null(indices) && length(indices) == 0L) {
+    return(character(0L))
+  }
+  hashes <- aife$CLSDatasets$get_row_hashes(
+    dataset = py_dataset,
+    indices = if (is.null(indices)) NULL else reticulate::np_array(as.integer(indices), dtype = "int64")
+  )
+  return(as.character(unlist(hashes)))
+}
+
+#' @title Check for identical text embeddings
+#' @description Function checks if the embeddings of all selected rows of a data set are identical.
+#'
+#' @param py_dataset Object of class `datasets.arrow_dataset.Dataset` with the column `"input"`.
+#' @param indices `vector` of zero based row indices.
+#' @return Returns `TRUE` if all selected rows have identical embeddings. `FALSE` if not.
+#'
+#' @family Utils Python Data Management Developers
+#' @keywords internal
+#' @noRd
+are_embeddings_identical <- function(py_dataset, indices) {
+  return(isTRUE(aife$CLSDatasets$are_rows_identical(
+    dataset = py_dataset,
+    indices = reticulate::np_array(as.integer(indices), dtype = "int64")
+  )))
+}
+
+#' @title Find ids with different text embeddings
+#' @description Function searches for ids that occur several times with different embeddings. The ids can be spread
+#'   over several data sets. Only rows with duplicated ids are read.
+#'
+#' @param py_datasets `list` of objects of class `datasets.arrow_dataset.Dataset` with the column `"input"`.
+#' @param ids_list `list` with a `vector` of ids for every data set in `py_datasets` in the order of the rows.
+#' @return Returns a `vector` of the ids that occur with different embeddings. The `vector` is empty if there are no
+#'   such ids.
+#'
+#' @family Utils Python Data Management Developers
+#' @keywords internal
+#' @noRd
+get_ids_with_different_embeddings <- function(py_datasets, ids_list) {
+  all_ids <- as.character(unlist(ids_list, use.names = FALSE))
+  duplicated_ids <- unique(all_ids[duplicated(all_ids)])
+  if (length(duplicated_ids) == 0L) {
+    return(character(0L))
+  }
+
+  # Hashes of the rows with duplicated ids of every data set
+  hashes <- NULL
+  hash_ids <- NULL
+  for (i in seq_along(py_datasets)) {
+    ids <- as.character(ids_list[[i]])
+    rows <- which(ids %in% duplicated_ids)
+    if (length(rows) > 0L) {
+      hashes <- c(hashes, get_embedding_hashes(py_datasets[[i]], indices = rows - 1L))
+      hash_ids <- c(hash_ids, ids[rows])
+    }
+  }
+
+  # An id with more than one hash has different embeddings. Identical embeddings always have the same hash.
+  n_hashes <- tapply(hashes, hash_ids, function(x) length(unique(x)))
+  return(names(n_hashes)[n_hashes > 1L])
+}
+
+#' @title Error for ids with different text embeddings
+#' @description Function raises an error that lists ids which occur with different embeddings.
+#'
+#' @param conflicting_ids `vector` of ids.
+#' @return Function does not return. It raises an error.
+#'
+#' @family Utils Python Data Management Developers
+#' @keywords internal
+#' @noRd
+stop_ids_with_different_embeddings <- function(conflicting_ids) {
+  stop(
+    length(conflicting_ids), " id(s) occur several times with different text embeddings. ",
+    "It is not clear which embeddings belong to these ids. Please provide unique ids: ",
+    paste(utils::head(conflicting_ids, 10L), collapse = ", "),
+    if (length(conflicting_ids) > 10L) ", ..." else "",
+    call. = FALSE
+  )
+}
+
 #' @title Write text embeddings to an Arrow file
 #' @description Function creates a writer for a [LargeDataSetForTextEmbeddings]. The writer stores the embeddings
 #'   batch by batch in an Arrow file in the temporary directory of the package. The data set returned by the method

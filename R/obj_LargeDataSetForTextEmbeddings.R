@@ -166,6 +166,29 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
       }
     },
 
+    # Adds a data set. An id may occur several times only with identical embeddings. Otherwise it is
+    # not clear which embeddings belong to the id. In this case an error is raised and nothing is added.
+    add = function(new_dataset) {
+      if (!is.null(new_dataset) && new_dataset$num_rows > 0L) {
+        new_ids <- extract_column_from_py_dataset(new_dataset, "id")
+        if (is.null(private$data)) {
+          conflicting_ids <- get_ids_with_different_embeddings(
+            py_datasets = list(new_dataset),
+            ids_list = list(new_ids)
+          )
+        } else {
+          conflicting_ids <- get_ids_with_different_embeddings(
+            py_datasets = list(private$data, new_dataset),
+            ids_list = list(self$get_ids(), new_ids)
+          )
+        }
+        if (length(conflicting_ids) > 0L) {
+          stop_ids_with_different_embeddings(conflicting_ids)
+        }
+      }
+      super$add(new_dataset)
+    },
+
     #-------------------------------------------------------------------------
     # This Method updates the model config in the case that new parameters have been
     # introduced
@@ -459,9 +482,9 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
     #--------------------------------------------------------------------------
     #' @description Method for adding new data to the data set from an `array`. An `array` carries no information on
     #'   the [TextEmbeddingModel] and the [TEFeatureExtractor] that created the embeddings. Please make sure that the
-    #'   embeddings were created in the same way as the embeddings of this data set and use the same pad value. Please
-    #'   note that the method does not check if cases already exist in the data set. To reduce the data set to unique
-    #'   cases call the method `reduce_to_unique_ids`.
+    #'   embeddings were created in the same way as the embeddings of this data set and use the same pad value. An id
+    #'   may occur several times only with identical text embeddings. Otherwise an error is raised and nothing is
+    #'   added. To reduce the data set to unique cases call the method `reduce_to_unique_ids`.
     #' @param embedding_array `array` containing the text embeddings.
     #' @return The method does not return anything. It adds new data to the data set.
     add_embeddings_from_array = function(embedding_array) {
@@ -497,9 +520,9 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
     #--------------------------------------------------------------------------
     #' @description Method for adding new data to the data set from an [EmbeddedText]. The embeddings must be created
     #'   by the same [TextEmbeddingModel], compressed by the same [TEFeatureExtractor] (or not compressed), and use the
-    #'   same number of times, features, and pad value as this data set. Otherwise an error is raised. Please note that
-    #'   the method does not check if cases already exist in the data set. To reduce the data set to unique cases call
-    #'   the method `reduce_to_unique_ids`.
+    #'   same number of times, features, and pad value as this data set. Otherwise an error is raised. An id may occur
+    #'   several times only with identical text embeddings. Otherwise an error is raised and nothing is added. To
+    #'   reduce the data set to unique cases call the method `reduce_to_unique_ids`.
     #' @param EmbeddedText Object of class [EmbeddedText].
     #' @return The method does not return anything. It adds new data to the data set.
     add_embeddings_from_EmbeddedText = function(EmbeddedText) {
@@ -542,8 +565,8 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
     #' @description Method for adding new data to the data set from an [LargeDataSetForTextEmbeddings]. The embeddings
     #'   must be created by the same [TextEmbeddingModel], compressed by the same [TEFeatureExtractor] (or not
     #'   compressed), and use the same number of times, features, and pad value as this data set. Otherwise an error is
-    #'   raised. Please note that the method does not check if cases already exist in the data set. To reduce the data
-    #'   set to unique cases call the method `reduce_to_unique_ids`.
+    #'   raised. An id may occur several times only with identical text embeddings. Otherwise an error is raised and
+    #'   nothing is added. To reduce the data set to unique cases call the method `reduce_to_unique_ids`.
     #' @param dataset Object of class [LargeDataSetForTextEmbeddings].
     #' @return The method does not return anything. It adds new data to the data set.
     add_embeddings_from_LargeDataSetForTextEmbeddings = function(dataset) {
@@ -563,9 +586,9 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
     #'   columns `"id"`, `"input"` and `"length"`. The column `"input"` must store the embeddings as `Array2D` with
     #'   `float32` and the shape (times, features) of this data set. An arrow data set carries no information on the
     #'   [TextEmbeddingModel] and the [TEFeatureExtractor] that created the embeddings. Please make sure that the
-    #'   embeddings were created in the same way as the embeddings of this data set and use the same pad value. Please
-    #'   note that the method does not check if cases already exist in the data set. To reduce the data set to unique
-    #'   cases call the method `reduce_to_unique_ids`.
+    #'   embeddings were created in the same way as the embeddings of this data set and use the same pad value. An id
+    #'   may occur several times only with identical text embeddings. Otherwise an error is raised and nothing is
+    #'   added. To reduce the data set to unique cases call the method `reduce_to_unique_ids`.
     #' @param dataset Object of class `datasets.arrow_dataset.Dataset`.
     #' @return The method does not return anything. It adds new data to the data set.
     add_embeddings_from_py_dataset = function(dataset) {
@@ -583,6 +606,25 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
         )
       }
       private$add(dataset)
+    },
+    #--------------------------------------------------------------------------
+    #' @description Reduces the data set to a data set containing only unique ids. In the case an id exists multiple
+    #'  times in the data set the first case remains in the data set. The other cases are dropped. An id may only occur
+    #'  several times with identical text embeddings. Otherwise an error is raised and the data set is not changed.
+    #'
+    #'  **Attention** Calling this method will change the data set in place.
+    #' @return Method does not return anything. It changes the data set of this object in place.
+    reduce_to_unique_ids = function() {
+      if (!is.null(private$data)) {
+        conflicting_ids <- get_ids_with_different_embeddings(
+          py_datasets = list(private$data),
+          ids_list = list(self$get_ids())
+        )
+        if (length(conflicting_ids) > 0L) {
+          stop_ids_with_different_embeddings(conflicting_ids)
+        }
+      }
+      super$reduce_to_unique_ids()
     },
     #--------------------------------------------------------------------------
     #' @description Loads a data set from disk. Data sets of older versions storing the embeddings as nested lists
