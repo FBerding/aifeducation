@@ -1238,7 +1238,13 @@ and social science, some special training steps are integrated for all models.
     data generation with `sc_min_k` and `sc_max_k`. The synthetic cases
     for every class are generated for all *k* between `sc_min_k` and
     `sc_max_k`. Every *k* contributes proportionally to the synthetic
-    cases.
+    cases. The synthetic cases are generated separately for every
+    sequence length (number of chunks). Within every sequence length,
+    every class is filled up to the frequency of the most frequent class
+    of this sequence length. A class with at most four cases of a
+    sequence length gets no synthetic cases for this sequence length.
+    Thus, the classes are balanced within every sequence length, but the
+    distribution of the classes across all cases can remain imbalanced.
 
 -   **Pseudo-Labeling:** This technique is relevant if you have labeled
     target data and a large number of unlabeled target data. The idea is to integrate

@@ -28,6 +28,12 @@
 #'   * `k`: `int` Number of neighbors used for generating synthetic cases.
 #'   * `selected_cases`: `vector` of `int` representing the indices of cases that should be used.
 #'   * `chunks`: `int` Sequence length for which the synthetic cases are generated.
+#' @details The tasks are created separately for every sequence length (number of chunks). Within the cases of a
+#'   sequence length, every class is filled up to the frequency of the most frequent class of this sequence length. A
+#'   class with at most four cases of a sequence length gets no tasks for this sequence length. The required cases of a
+#'   class are split across all `k` between `min_k` and `max_k`. Parts with a single case are moved to other `k` if
+#'   possible. This balances the classes within every sequence length. The distribution of the classes across all
+#'   cases can remain imbalanced. This is intended.
 #'
 #' @family Utils Developers
 #' @keywords internal
@@ -190,7 +196,15 @@ create_sc_work_units <- function(tasks, matrix_form, target, features, n_workers
 #' @param min_k `int` The minimal number of nearest neighbors during sampling process.
 #' @param max_k `int` The maximum number of nearest neighbors during sampling process.
 #' @param pad_value `int` Value for indicating padding.
-#' @details The synthetic cases are generated in parallel on the workers of the registered `foreach` backend. Every
+#' @details The synthetic cases are generated separately for every sequence length (number of chunks). Within the
+#'   cases of a sequence length, every class is filled up to the frequency of the most frequent class of this sequence
+#'   length. Only the chunks of this sequence length are used for generating the cases. The remaining chunks are
+#'   padded with `pad_value`. A class with at most four cases of a sequence length gets no synthetic cases for this
+#'   sequence length. Thus, the synthetic cases balance the classes within every sequence length. The distribution of
+#'   the classes across all cases can remain imbalanced, for example if a class occurs mainly in sequence lengths in
+#'   which it has only a few cases.
+#'
+#'   The synthetic cases are generated in parallel on the workers of the registered `foreach` backend. Every
 #'   task gets its own seed which is drawn from the random number generator of the calling R session. Thus, the
 #'   synthetic cases can be reproduced with [set.seed()]. They do not depend on the number of workers or on the order
 #'   in which the workers process the tasks.

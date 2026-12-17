@@ -1056,11 +1056,17 @@ of this introduction. Here we can only provide an overview.
 -   **Max k:** The maximum number of neighbors used for generating the
     synthetic cases.
 
-The algorithm will generate a number of synthetic cases for every class
-to ensure that the number of cases for every class equals the number of
-cases of the majority class. The synthetic cases for every class are
-generated for all *k* between *Min k* and *Max k*. Every *k* contributes
-proportional to the synthetic cases.
+The algorithm generates the synthetic cases separately for every
+sequence length (number of chunks). Within every sequence length, it
+generates a number of synthetic cases for every class to ensure that the
+number of cases for every class equals the number of cases of the
+majority class of this sequence length. A class with at most four cases
+of a sequence length gets no synthetic cases for this sequence length.
+Thus, the classes are balanced within every sequence length, but the
+distribution of the classes across all cases can remain imbalanced. The
+synthetic cases for every class are generated for all *k* between
+*Min k* and *Max k*. Every *k* contributes proportional to the synthetic
+cases.
 
 **Section: Pseudo-Labeling**
 
