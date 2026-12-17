@@ -114,8 +114,10 @@ array_form_bind <- function(...) {
       }
     }
 
+    # NA of the same type as the arrays. A logical NA would require a conversion of the
+    # whole array with the first assignment.
     combined_array <- array(
-      data = NA,
+      data = arrays[[1L]][NA_integer_],
       dim = c(total_rows, dimension[2L], dimension[3L])
     )
 

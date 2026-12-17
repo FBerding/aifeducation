@@ -17,7 +17,12 @@ from typing import Any
 import numpy as np
 import pyarrow as pa
 import torch
-from datasets import Array2D, Dataset, Features
+from datasets import Array2D, Dataset, Features, Value
+from datasets.arrow_writer import ArrowWriter
+from datasets.features.features import numpy_to_pyarrow_listarray
+from datasets.fingerprint import generate_random_fingerprint
+from datasets.info import DatasetInfo
+from datasets.table import InMemoryTable
 
 from .logging_utils import get_logger
 
@@ -272,3 +277,138 @@ def convert_to_fixed_shape_float32(
         **dataset_format["format_kwargs"],
     )
     return converted
+
+
+# ---------------------------------------------------------------------------
+# Data sets of text embeddings
+#
+# The column "input" stores the embeddings of every case as Array2D with the
+# shape (times, features) and float32. All data sets with text embeddings use
+# the same column types so that they can be concatenated.
+# ---------------------------------------------------------------------------
+
+
+def embeddings_features(
+    times: int, features: int, with_length: bool = True, with_labels: bool = False
+) -> Features:
+    """Returns the column types of a data set of text embeddings."""
+    columns: dict[str, Any] = {
+        "id": Value("string"),
+        "input": Array2D(shape=(int(times), int(features)), dtype="float32"),
+    }
+    if with_length:
+        columns["length"] = Value("float64")
+    if with_labels:
+        columns["labels"] = Value("int64")
+    return Features(columns)
+
+
+def _as_1d(values: Any, dtype: Any) -> np.ndarray:
+    return np.asarray(values, dtype=dtype).reshape(-1)
+
+
+def create_embeddings_dataset(
+    ids: Any,
+    inputs: np.ndarray,
+    length: Any = None,
+    labels: Any = None,
+) -> Dataset:
+    """Creates a data set of text embeddings.
+
+    inputs is an array with the shape (cases, times, features). The column
+    input is built from the array without nested Python lists. A single case
+    needs no special handling.
+    """
+    inputs = np.ascontiguousarray(inputs, dtype=np.float32)
+    if inputs.ndim != 3:
+        raise ValueError(
+            f"inputs must have three dimensions (cases, times, features). Shape: {inputs.shape}"
+        )
+    n_cases = inputs.shape[0]
+    ids = [str(case_id) for case_id in _as_1d(ids, object)]
+    if len(ids) != n_cases:
+        raise ValueError(f"Number of ids ({len(ids)}) differs from the number of cases ({n_cases}).")
+
+    features = embeddings_features(
+        times=inputs.shape[1],
+        features=inputs.shape[2],
+        with_length=length is not None,
+        with_labels=labels is not None,
+    )
+    schema = features.arrow_schema
+
+    # The column input is built from the flat buffer of the array.
+    columns = [
+        pa.array(ids, type=pa.string()),
+        pa.ExtensionArray.from_storage(
+            schema.field("input").type, numpy_to_pyarrow_listarray(inputs)
+        ),
+    ]
+    if length is not None:
+        columns.append(pa.array(_as_1d(length, np.float64), type=pa.float64()))
+    if labels is not None:
+        columns.append(pa.array(_as_1d(labels, np.int64), type=pa.int64()))
+    for column in columns[2:]:
+        if len(column) != n_cases:
+            raise ValueError("length and labels must have one value for every case.")
+
+    table = pa.Table.from_arrays(columns, schema=schema)
+    # The fingerprint is set explicitly. Generating it requires pickling the
+    # in-memory table, which fails for Array2D within an embedded Python
+    # session (for example via reticulate).
+    return Dataset(
+        InMemoryTable(table),
+        info=DatasetInfo(features=features),
+        fingerprint=generate_random_fingerprint(),
+    )
+
+
+def is_embeddings_format(dataset: Dataset, column: str = "input") -> bool:
+    """True if the column is stored as Array2D with float32."""
+    feature = dataset.features.get(column)
+    return isinstance(feature, Array2D) and feature.dtype == "float32"
+
+
+def ensure_embeddings_format(dataset: Dataset, cache_file_name: str) -> Dataset:
+    """Converts the column input of older data sets to Array2D with float32.
+
+    Data sets created with older versions store the embeddings as nested lists
+    with float64. The converted data set is written to cache_file_name.
+    """
+    if is_embeddings_format(dataset):
+        return dataset
+    converted = convert_to_fixed_shape_float32(
+        dataset=dataset,
+        cache_file_name=cache_file_name,
+    )
+    if not is_embeddings_format(converted):
+        raise ValueError("The column input could not be converted to Array2D with float32.")
+    return converted
+
+
+class EmbeddingsDatasetWriter:
+    """Writes text embeddings batch by batch to an Arrow file.
+
+    The data set returned by finalize is memory mapped. The batches are not
+    kept in memory and do not have to be concatenated.
+    """
+
+    def __init__(self, path: str, times: int, features: int) -> None:
+        self.path = path
+        self.features = embeddings_features(times=times, features=features)
+        self.writer = ArrowWriter(features=self.features, path=path)
+        self.n_rows = 0
+
+    def write(self, ids: Any, inputs: np.ndarray, length: Any) -> None:
+        batch = create_embeddings_dataset(ids=ids, inputs=inputs, length=length)
+        if batch.features != self.features:
+            raise ValueError(
+                f"The batch does not fit to the data set. Batch: {batch.features}. Data set: {self.features}"
+            )
+        self.writer.write_table(batch.data.table)
+        self.n_rows += len(batch)
+
+    def finalize(self) -> Dataset:
+        self.writer.finalize()
+        self.writer.close()
+        return Dataset.from_file(self.path)

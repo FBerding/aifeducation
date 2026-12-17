@@ -57,6 +57,85 @@ prepare_r_array_for_dataset <- function(r_array) {
   }
 }
 
+#' @title Create a data set of text embeddings
+#' @description Function creates an arrow data set from an array of text embeddings. The column `"input"` stores the
+#'   embeddings of every case as `Array2D` with the shape (times, features) and `float32`. All data sets of text
+#'   embeddings use the same column types so that they can be concatenated.
+#'
+#' @param embeddings `array` with the dimensions cases, times and features. The row names must contain the ids of the
+#'   cases.
+#' @param length `vector` with the number of chunks of every case or `NULL`.
+#' @param labels `vector` of zero based class indices or `NULL`.
+#' @return Returns a data set of class `datasets.arrow_dataset.Dataset` with the columns `"id"`, `"input"` and, if
+#'   requested, `"length"` and `"labels"`.
+#'
+#' @family Utils Python Data Management Developers
+#' @keywords internal
+#' @noRd
+create_embeddings_py_dataset <- function(embeddings, length = NULL, labels = NULL) {
+  if (length(dim(embeddings)) != 3L) {
+    stop("embeddings must be an array with three dimensions (cases, times, features).")
+  }
+  if (is.null(rownames(embeddings))) {
+    stop("embeddings must have row names containing the ids of the cases.")
+  }
+  # The conversion to float32 takes place in numpy. Vectors are passed as numpy arrays so that
+  # a single case is not converted to a scalar.
+  return(
+    aife$CLSDatasets$create_embeddings_dataset(
+      ids = reticulate::np_array(as.character(rownames(embeddings))),
+      inputs = reticulate::np_array(embeddings, dtype = "float32", order = "C"),
+      length = if (is.null(length)) NULL else reticulate::np_array(unname(length), dtype = "float64"),
+      labels = if (is.null(labels)) NULL else reticulate::np_array(unname(as.integer(labels)), dtype = "int64")
+    )
+  )
+}
+
+#' @title Write text embeddings to an Arrow file
+#' @description Function creates a writer for a [LargeDataSetForTextEmbeddings]. The writer stores the embeddings
+#'   batch by batch in an Arrow file in the temporary directory of the package. The data set returned by the method
+#'   `finalize()` of the writer is memory mapped.
+#'
+#' @param large_dataset Object of class [LargeDataSetForTextEmbeddings] that is already configured.
+#' @return Returns a `list` with the functions `write(embeddings)` for adding an `array` of text embeddings and
+#'   `finish()` for adding all written cases to `large_dataset`.
+#'
+#' @family Utils Python Data Management Developers
+#' @keywords internal
+#' @noRd
+create_embeddings_writer <- function(large_dataset) {
+  features <- large_dataset$get_features()
+  times <- large_dataset$get_times()
+  pad_value <- large_dataset$get_pad_value()
+  writer <- aife$CLSDatasets$EmbeddingsDatasetWriter(
+    path = file.path(create_and_get_tmp_dir(), paste0(generate_id(15L), ".arrow")),
+    times = as.integer(times),
+    features = as.integer(features)
+  )
+  return(
+    list(
+      write = function(embeddings) {
+        writer$write(
+          ids = reticulate::np_array(as.character(rownames(embeddings))),
+          inputs = reticulate::np_array(embeddings, dtype = "float32", order = "C"),
+          length = reticulate::np_array(
+            unname(get_n_chunks(
+              text_embeddings = embeddings,
+              features = features,
+              times = times,
+              pad_value = pad_value
+            )),
+            dtype = "float64"
+          )
+        )
+      },
+      finish = function() {
+        large_dataset$add_embeddings_from_py_dataset(writer$finalize())
+      }
+    )
+  )
+}
+
 #' @title Assign cases to batches
 #' @description Function groups cases into batches.
 #'

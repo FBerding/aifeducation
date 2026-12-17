@@ -421,10 +421,9 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
       if (n_cases == 1L) {
         embedding_array <- array_form_bind(embedding_array, embedding_array)
       }
-      # Transform to a python dict
-      new_dataset_dict <- reticulate::dict(
-        id = rownames(embedding_array),
-        input = prepare_r_array_for_dataset(embedding_array),
+      # Create new dataset. The embeddings are stored as Array2D with float32.
+      new_dataset <- create_embeddings_py_dataset(
+        embeddings = embedding_array,
         length = get_n_chunks(
           text_embeddings = embedding_array,
           features = self$get_features(),
@@ -432,8 +431,6 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
           pad_value = self$get_pad_value()
         )
       )
-      # Create new dataset
-      new_dataset <- datasets$Dataset$from_dict(new_dataset_dict)
       # Check the number of rows and remove duplicate if necessary
       if (n_cases == 1L) {
         new_dataset <- new_dataset$select(indices = list(0L))
@@ -473,10 +470,9 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
       if (n_cases == 1L) {
         embedding_array <- array_form_bind(embedding_array, embedding_array)
       }
-      # Transform to a python dict
-      new_dataset_dict <- reticulate::dict(
-        id = rownames(embedding_array),
-        input = prepare_r_array_for_dataset(embedding_array),
+      # Create new dataset. The embeddings are stored as Array2D with float32.
+      new_dataset <- create_embeddings_py_dataset(
+        embeddings = embedding_array,
         length = get_n_chunks(
           text_embeddings = embedding_array,
           features = self$get_features(),
@@ -484,8 +480,6 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
           pad_value = self$get_pad_value()
         )
       )
-      # Create new dataset
-      new_dataset <- datasets$Dataset$from_dict(new_dataset_dict)
       # Check the number of rows and remove duplicate if necessary
       if (n_cases == 1L) {
         new_dataset <- new_dataset$select(indices = list(0L))
@@ -512,6 +506,42 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
         stop("The underlying TextEmbeddingModel of the new dataset is not
              identical to the TextEmbeddinModel underlying this data set.")
       }
+    },
+    #--------------------------------------------------------------------------
+    #' @description Method for adding new data to the data set from an arrow data set. The data set must contain the
+    #'   columns `"id"`, `"input"` and `"length"`. The column `"input"` must store the embeddings as `Array2D` with
+    #'   `float32` and the shape (times, features) of this data set. Please note that the method does not check if
+    #'   cases already exist in the data set. To reduce the data set to unique cases call the method
+    #'   `reduce_to_unique_ids`.
+    #' @param dataset Object of class `datasets.arrow_dataset.Dataset`.
+    #' @return The method does not return anything. It adds new data to the data set.
+    add_embeddings_from_py_dataset = function(dataset) {
+      private$check_config_for_TRUE()
+      check_class(object = dataset, classes = "datasets.arrow_dataset.Dataset", allow_NULL = FALSE)
+
+      expected_features <- aife$CLSDatasets$embeddings_features(
+        times = as.integer(self$get_times()),
+        features = as.integer(self$get_features())
+      )
+      if (!isTRUE(dataset$features == expected_features)) {
+        stop(
+          "The columns of the data set do not fit to this data set. Necessary: ",
+          reticulate::py_str(expected_features), ". Provided: ", reticulate::py_str(dataset$features), "."
+        )
+      }
+      private$add(dataset)
+    },
+    #--------------------------------------------------------------------------
+    #' @description Loads a data set from disk. Data sets of older versions storing the embeddings as nested lists
+    #'   with `float64` are converted to `Array2D` with `float32`.
+    #' @param dir_path Path where the data set is stored.
+    #' @return Method does not return anything. It loads a data set from disk.
+    load = function(dir_path) {
+      super$load(dir_path)
+      private$data <- aife$CLSDatasets$ensure_embeddings_format(
+        dataset = private$data,
+        cache_file_name = file.path(create_and_get_tmp_dir(), paste0(generate_id(15L), ".arrow"))
+      )
     },
     #--------------------------------------------------------------------------
     #' @description Method for converting this object to an object of class [EmbeddedText].

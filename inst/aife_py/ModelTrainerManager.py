@@ -198,8 +198,14 @@ class ModelTrainerManager:
             dataset=dataset,
             cache_file_name=str(cache_file),
         )
-        # The converted data set has no indices mapping. Adding the weights
-        # does not copy the other columns.
+        # A data set that is already stored as Array2D with float32 is not
+        # converted and can still have an indices mapping. add_column would
+        # then copy the whole data set into memory. The mapping is written to
+        # the cache file instead.
+        if sample_weights is not None and converted._indices is not None:
+            converted = converted.flatten_indices(cache_file_name=str(cache_file))
+        # The data set has no indices mapping. Adding the weights does not copy
+        # the other columns.
         if sample_weights is not None:
             converted = add_column_to_dataset(converted, "sample_weights", sample_weights)
         converted.save_to_disk(dataset_path)

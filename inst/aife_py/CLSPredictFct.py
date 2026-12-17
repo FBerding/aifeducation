@@ -44,6 +44,9 @@ def _read_fixed_shape_block(dataset,start,stop,column="input"):
   # differ in shape.
   table=dataset.with_format("arrow",columns=[column])[start:stop]
   values=table.column(column).combine_chunks()
+  # Array2D is an extension type. Its storage is a list<list<float>> column.
+  if isinstance(values,pa.ExtensionArray):
+    values=values.storage
   if not (pa.types.is_list(values.type) or pa.types.is_large_list(values.type)):
     return None
   inner=values.flatten()

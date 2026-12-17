@@ -555,12 +555,12 @@ TextEmbeddingModel <- R6::R6Class(
             param_aggregation = NA,
             param_pad_value = private$model_config$pad_value
           )
-          # Add new data
-          embedded_texts_large$add_embeddings_from_EmbeddedText(embeddings)
-        } else {
-          # Add new data
-          embedded_texts_large$add_embeddings_from_EmbeddedText(embeddings)
+          # The batches are written to an Arrow file. They are not kept in memory and
+          # are not concatenated batch by batch.
+          embeddings_writer <- create_embeddings_writer(embedded_texts_large)
         }
+        # Add new data
+        embeddings_writer$write(embeddings$embeddings)
         if (trace) {
           PgrInd$print_step(
             iter = i,
@@ -586,6 +586,8 @@ TextEmbeddingModel <- R6::R6Class(
         )
         gc()
       }
+      # Add all cases to the data set. The data set is memory mapped.
+      embeddings_writer$finish()
       return(embedded_texts_large)
     },
     #---------------------------------------------------------------------------

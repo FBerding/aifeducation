@@ -49,6 +49,8 @@ Other Data Management:
     \item \href{#method-LargeDataSetForTextEmbeddings-add_embeddings_from_array}{\code{LargeDataSetForTextEmbeddings$add_embeddings_from_array()}}
     \item \href{#method-LargeDataSetForTextEmbeddings-add_embeddings_from_EmbeddedText}{\code{LargeDataSetForTextEmbeddings$add_embeddings_from_EmbeddedText()}}
     \item \href{#method-LargeDataSetForTextEmbeddings-add_embeddings_from_LargeDataSetForTextEmbeddings}{\code{LargeDataSetForTextEmbeddings$add_embeddings_from_LargeDataSetForTextEmbeddings()}}
+    \item \href{#method-LargeDataSetForTextEmbeddings-add_embeddings_from_py_dataset}{\code{LargeDataSetForTextEmbeddings$add_embeddings_from_py_dataset()}}
+    \item \href{#method-LargeDataSetForTextEmbeddings-load}{\code{LargeDataSetForTextEmbeddings$load()}}
     \item \href{#method-LargeDataSetForTextEmbeddings-convert_to_EmbeddedText}{\code{LargeDataSetForTextEmbeddings$convert_to_EmbeddedText()}}
     \item \href{#method-LargeDataSetForTextEmbeddings-print}{\code{LargeDataSetForTextEmbeddings$print()}}
     \item \href{#method-LargeDataSetForTextEmbeddings-clone}{\code{LargeDataSetForTextEmbeddings$clone()}}
@@ -62,7 +64,6 @@ Other Data Management:
   <li><span class="pkg-link" data-pkg="aifeducation" data-topic="LargeDataSetBase" data-id="get_dataset"><a href='../../aifeducation/html/LargeDataSetBase.html#method-LargeDataSetBase-get_dataset'><code>LargeDataSetBase$get_dataset()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="aifeducation" data-topic="LargeDataSetBase" data-id="get_ids"><a href='../../aifeducation/html/LargeDataSetBase.html#method-LargeDataSetBase-get_ids'><code>LargeDataSetBase$get_ids()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="aifeducation" data-topic="LargeDataSetBase" data-id="get_package_versions"><a href='../../aifeducation/html/LargeDataSetBase.html#method-LargeDataSetBase-get_package_versions'><code>LargeDataSetBase$get_package_versions()</code></a></span></li>
-  <li><span class="pkg-link" data-pkg="aifeducation" data-topic="LargeDataSetBase" data-id="load"><a href='../../aifeducation/html/LargeDataSetBase.html#method-LargeDataSetBase-load'><code>LargeDataSetBase$load()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="aifeducation" data-topic="LargeDataSetBase" data-id="n_cols"><a href='../../aifeducation/html/LargeDataSetBase.html#method-LargeDataSetBase-n_cols'><code>LargeDataSetBase$n_cols()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="aifeducation" data-topic="LargeDataSetBase" data-id="n_rows"><a href='../../aifeducation/html/LargeDataSetBase.html#method-LargeDataSetBase-n_rows'><code>LargeDataSetBase$n_rows()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="aifeducation" data-topic="LargeDataSetBase" data-id="reduce_to_unique_ids"><a href='../../aifeducation/html/LargeDataSetBase.html#method-LargeDataSetBase-reduce_to_unique_ids'><code>LargeDataSetBase$reduce_to_unique_ids()</code></a></span></li>
@@ -420,6 +421,55 @@ the method \code{reduce_to_unique_ids}.
   }
   \subsection{Returns}{
     The method does not return anything. It adds new data to the data set.
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-LargeDataSetForTextEmbeddings-add_embeddings_from_py_dataset"></a>}}
+\if{latex}{\out{\hypertarget{method-LargeDataSetForTextEmbeddings-add_embeddings_from_py_dataset}{}}}
+\subsection{\code{LargeDataSetForTextEmbeddings$add_embeddings_from_py_dataset()}}{
+  Method for adding new data to the data set from an arrow data set. The data set must contain the
+columns \code{"id"}, \code{"input"} and \code{"length"}. The column \code{"input"} must store the embeddings as \code{Array2D} with
+\code{float32} and the shape (times, features) of this data set. Please note that the method does not check if
+cases already exist in the data set. To reduce the data set to unique cases call the method
+\code{reduce_to_unique_ids}.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{LargeDataSetForTextEmbeddings$add_embeddings_from_py_dataset(dataset)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{dataset}}{Object of class \code{datasets.arrow_dataset.Dataset}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The method does not return anything. It adds new data to the data set.
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-LargeDataSetForTextEmbeddings-load"></a>}}
+\if{latex}{\out{\hypertarget{method-LargeDataSetForTextEmbeddings-load}{}}}
+\subsection{\code{LargeDataSetForTextEmbeddings$load()}}{
+  Loads a data set from disk. Data sets of older versions storing the embeddings as nested lists
+with \code{float64} are converted to \code{Array2D} with \code{float32}.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{LargeDataSetForTextEmbeddings$load(dir_path)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{dir_path}}{Path where the data set is stored.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    Method does not return anything. It loads a data set from disk.
   }
 }
 

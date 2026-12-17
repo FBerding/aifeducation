@@ -407,20 +407,13 @@ DataManagerClassifier <- R6::R6Class(
         seq_length <- seq_length[idx_non_zero_length]
       }
 
-      # id and length are passed as lists. Otherwise reticulate converts a vector with a
-      # single element to a scalar and a single synthetic case would fail.
       if (dim(embeddings_syntehtic)[1L] > 0L) {
-        # Add or replace current dataset for synthetic cases
-        self$datasets$data_labeled_synthetic <- datasets$Dataset$from_dict(
-          reticulate::dict(
-            list(
-              id = as.list(rownames(embeddings_syntehtic)),
-              input = prepare_r_array_for_dataset(embeddings_syntehtic),
-              labels = reticulate::np_array(targets_synthetic, dtype = "int64"),
-              length = as.list(unname(seq_length))
-            ),
-            convert = FALSE
-          )
+        # Add or replace current dataset for synthetic cases. The column types are the same as
+        # for the labeled data (input as Array2D with float32). A single case is possible.
+        self$datasets$data_labeled_synthetic <- create_embeddings_py_dataset(
+          embeddings = embeddings_syntehtic,
+          length = seq_length,
+          labels = targets_synthetic
         )
       } else {
         self$datasets$data_labeled_synthetic <- NULL
@@ -494,23 +487,17 @@ DataManagerClassifier <- R6::R6Class(
         stop("The names of labels must be identical to the row names of inputs and in the same order.")
       }
 
-      # Add or replace current dataset for pseudo data. id and length are passed as lists.
-      # Otherwise reticulate converts a vector with a single element to a scalar.
-      self$datasets$data_labeled_pseudo <- datasets$Dataset$from_dict(
-        reticulate::dict(
-          list(
-            id = as.list(rownames(inputs)),
-            input = prepare_r_array_for_dataset(inputs),
-            labels = reticulate::np_array(as.integer(labels) - 1L, dtype = "int64"),
-            length = as.list(unname(get_n_chunks(
-              text_embeddings = inputs,
-              features = self$config$features,
-              times = self$config$times,
-              pad_value = self$config$pad_value
-            )))
-          ),
-          convert = FALSE
-        )
+      # Add or replace current dataset for pseudo data. The column types are the same as
+      # for the labeled data (input as Array2D with float32). A single case is possible.
+      self$datasets$data_labeled_pseudo <- create_embeddings_py_dataset(
+        embeddings = inputs,
+        length = get_n_chunks(
+          text_embeddings = inputs,
+          features = self$config$features,
+          times = self$config$times,
+          pad_value = self$config$pad_value
+        ),
+        labels = as.integer(labels) - 1L
       )
     },
     #---------------------------------------------------------------------------

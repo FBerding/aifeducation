@@ -609,31 +609,10 @@ ModelsBasedOnTextEmbeddings <- R6::R6Class(
       if (inherits(embeddings, "datasets.arrow_dataset.Dataset")) {
         prepared_dataset <- embeddings
       } else if (inherits(embeddings, "EmbeddedText")) {
-        prepared_dataset <- datasets$Dataset$from_dict(
-          reticulate::dict(
-            list(
-              id = rownames(embeddings$embeddings),
-              input = np$squeeze(
-                np$split(
-                  reticulate::np_array(embeddings$embeddings),
-                  as.integer(nrow(embeddings$embeddings)),
-                  axis = 0L
-                )
-              )
-            ),
-            convert = FALSE
-          )
-        )
+        # The array is converted in one block. It is not split into single cases.
+        prepared_dataset <- create_embeddings_py_dataset(embeddings = embeddings$embeddings)
       } else if (inherits(embeddings, "array")) {
-        prepared_dataset <- datasets$Dataset$from_dict(
-          reticulate::dict(
-            list(
-              id = rownames(embeddings),
-              input = np$squeeze(np$split(reticulate::np_array(embeddings), as.integer(nrow(embeddings)), axis = 0L))
-            ),
-            convert = FALSE
-          )
-        )
+        prepared_dataset <- create_embeddings_py_dataset(embeddings = embeddings)
       } else if (inherits(embeddings, "LargeDataSetForTextEmbeddings")) {
         prepared_dataset <- embeddings$get_dataset()
       }
