@@ -594,6 +594,12 @@ DataManagerClassifier <- R6::R6Class(
       sample_target <- private$get_all_labels()
       freq_cat <- table(sample_target)
       min_freq <- min(freq_cat)
+      # With a single fold all cases are part of the test sample and no cases remain for training
+      if (folds < 2L) {
+        stop(
+          "At least 2 folds are necessary for cross-validation. Requested number of folds: ", folds, "."
+        )
+      }
       if (min_freq < 6L) {
         stop(
           "Frequency of the smallest category respective class is", min_freq, ". ",
@@ -601,13 +607,10 @@ DataManagerClassifier <- R6::R6Class(
         )
       } else {
         if (min_freq / folds < 4L) {
-          fin_k_folds <- floor(min_freq / 4)
-          if (fin_k_folds == 0L) {
-            stop(
-              "Frequency of the smallest category/label is to low. Please check your data. ",
-              "Consider to remove all categories/labels with a very low absolute frequency."
-            )
-          } else {
+          # At least 2 folds are used. For 6 or 7 cases in the smallest category the
+          # folds contain fewer than 4 cases of this category.
+          fin_k_folds <- max(2L, as.integer(floor(min_freq / 4L)))
+          if (fin_k_folds != folds) {
             message(
               "Frequency of the smallest category/label is not sufficent to ensure ",
               "at least 4 cases per fold. Adjusting number of folds from ",
