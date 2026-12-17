@@ -47,6 +47,12 @@ get_synthetic_cases_from_matrix(
 \description{
 This function creates synthetic cases for balancing the training with classifier models.
 }
+\details{
+The synthetic cases are generated in parallel on the workers of the registered \code{foreach} backend. Every
+task gets its own seed which is drawn from the random number generator of the calling R session. Thus, the
+synthetic cases can be reproduced with \code{\link[=set.seed]{set.seed()}}. They do not depend on the number of workers or on the order
+in which the workers process the tasks.
+}
 \seealso{
 Other Utils Developers:
 \code{\link[=auto_n_cores]{auto_n_cores()}},

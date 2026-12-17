@@ -140,7 +140,7 @@ create_sc_tasks_and_config <- function(sequence_length, target, max_k, min_k) {
 #' @return `list` of work units in the order of the tasks. Every work unit contains:
 #'   * `matrix_form`: Part of the matrix for the cases and sequence length of the group.
 #'   * `target`: Labels of the selected cases.
-#'   * `tasks`: `list` of tasks with the components `cat`, `required_cases`, and `k`.
+#'   * `tasks`: `list` of tasks with the components `cat`, `required_cases`, `k`, and `seed`.
 #'
 #' @family Utils Developers
 #' @keywords internal
@@ -168,7 +168,7 @@ create_sc_work_units <- function(tasks, matrix_form, target, features, n_workers
         matrix_form = group_matrix,
         target = group_target,
         tasks = lapply(group_tasks[piece], function(task) {
-          list(cat = task$cat, required_cases = task$required_cases, k = task$k)
+          list(cat = task$cat, required_cases = task$required_cases, k = task$k, seed = task$seed)
         })
       )
     }
@@ -190,6 +190,10 @@ create_sc_work_units <- function(tasks, matrix_form, target, features, n_workers
 #' @param min_k `int` The minimal number of nearest neighbors during sampling process.
 #' @param max_k `int` The maximum number of nearest neighbors during sampling process.
 #' @param pad_value `int` Value for indicating padding.
+#' @details The synthetic cases are generated in parallel on the workers of the registered `foreach` backend. Every
+#'   task gets its own seed which is drawn from the random number generator of the calling R session. Thus, the
+#'   synthetic cases can be reproduced with [set.seed()]. They do not depend on the number of workers or on the order
+#'   in which the workers process the tasks.
 #' @return `list` with the following components:
 #'   * `syntetic_embeddings`: Named `data.frame` containing the text embeddings of the synthetic cases.
 #'   * `syntetic_targets`: Named `factor` containing the labels of the corresponding synthetic cases.
@@ -216,6 +220,15 @@ get_synthetic_cases_from_matrix <- function(matrix_form,
     max_k = max_k
   )
 
+  # Every task gets its own seed from the random number generator of this session. The workers
+  # do not share the state of this generator. With a seed per task the results do not depend on
+  # the number of workers, the assignment of the tasks to the workers, or earlier computations
+  # of the workers.
+  task_seeds <- sample.int(n = .Machine$integer.max, size = length(input))
+  for (i in seq_along(input)) {
+    input[[i]]$seed <- task_seeds[i]
+  }
+
   # Every work unit carries only the part of the matrix its tasks need
   work_units <- create_sc_work_units(
     tasks = input,
@@ -233,6 +246,8 @@ get_synthetic_cases_from_matrix <- function(matrix_form,
   ) %dopar% {
     # An error only affects the task that raised it
     lapply(unit$tasks, function(task) {
+      # The random numbers of knnor are drawn from the random number generator of R
+      set.seed(task$seed)
       tryCatch(
         create_synthetic_units_from_matrix(
           matrix_form = unit$matrix_form,
