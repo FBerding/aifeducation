@@ -76,7 +76,12 @@ LargeDataSetBase <- R6::R6Class(
     #' @description Get data set.
     #' @return Returns the data set of this object as an object of class `datasets.arrow_dataset.Dataset`.
     get_dataset = function() {
-      return(private$data)
+      # A view of the data set is returned. Changing its format does not change the data set of
+      # this object. The data is not copied.
+      if (is.null(private$data)) {
+        return(NULL)
+      }
+      return(private$data$with_format())
     },
 
     #--------------------------------------------------------------------------
@@ -94,12 +99,13 @@ LargeDataSetBase <- R6::R6Class(
     #' @param  indicies `vector` of `int` for selecting rows in the data set. **Attention** The indices are zero-based.
     #' @return Returns a data set of class `datasets.arrow_dataset.Dataset` with the selected rows.
     select = function(indicies) {
-      private$data$set_format("np")
+      # Only the selected data set gets the numpy format. The data set of this object is not changed.
       if (length(indicies) > 1L) {
-        return(private$data$select(as.integer(indicies)))
+        selection <- private$data$select(as.integer(indicies))
       } else {
-        return(private$data$select(list(as.integer(indicies))))
+        selection <- private$data$select(list(as.integer(indicies)))
       }
+      return(selection$with_format("np"))
     },
 
     #--------------------------------------------------------------------------

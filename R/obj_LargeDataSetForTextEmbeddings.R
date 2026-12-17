@@ -416,12 +416,7 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
         stop("Number of times respective chunks does not fit to the underlying text embedding model.")
       }
 
-      # Check the number of rows and duplicate if necessary
-      n_cases <- dim(embedding_array)[1L]
-      if (n_cases == 1L) {
-        embedding_array <- array_form_bind(embedding_array, embedding_array)
-      }
-      # Create new dataset. The embeddings are stored as Array2D with float32.
+      # Create new dataset. A single case needs no special handling. The embeddings are stored as Array2D with float32.
       new_dataset <- create_embeddings_py_dataset(
         embeddings = embedding_array,
         length = get_n_chunks(
@@ -431,10 +426,6 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
           pad_value = self$get_pad_value()
         )
       )
-      # Check the number of rows and remove duplicate if necessary
-      if (n_cases == 1L) {
-        new_dataset <- new_dataset$select(indices = list(0L))
-      }
       # add dataset
       private$add(new_dataset)
     },
@@ -454,7 +445,6 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
 
       # Select array
       embedding_array <- EmbeddedText$embeddings
-      n_cases <- dim(embedding_array)[1L]
 
       if (self$get_features() != dim(embedding_array)[3L]) {
         stop("The number of features does not fit to the underlying
@@ -466,11 +456,7 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
         stop("Number of times respective chunks does not fit to the underlying text embedding model.")
       }
 
-      # Check the number of rows and duplicate if necessary
-      if (n_cases == 1L) {
-        embedding_array <- array_form_bind(embedding_array, embedding_array)
-      }
-      # Create new dataset. The embeddings are stored as Array2D with float32.
+      # Create new dataset. A single case needs no special handling. The embeddings are stored as Array2D with float32.
       new_dataset <- create_embeddings_py_dataset(
         embeddings = embedding_array,
         length = get_n_chunks(
@@ -480,10 +466,6 @@ LargeDataSetForTextEmbeddings <- R6::R6Class(
           pad_value = self$get_pad_value()
         )
       )
-      # Check the number of rows and remove duplicate if necessary
-      if (n_cases == 1L) {
-        new_dataset <- new_dataset$select(indices = list(0L))
-      }
       # add dataset
       private$add(new_dataset)
     },

@@ -29,6 +29,9 @@
 EmbeddedText <- R6::R6Class(
   classname = "EmbeddedText",
   private = list(
+    # Environment storing the result of convert_to_LargeDataSetForTextEmbeddings. It is created on
+    # the first conversion. Environments are not saved with the object.
+    conversion_cache = NULL,
     r_package_versions = list(
       aifeducation = NA,
       reticulate = NA
@@ -439,6 +442,19 @@ EmbeddedText <- R6::R6Class(
     #' @return Returns an object of class [LargeDataSetForTextEmbeddings] which uses memory mapping allowing to work
     #'   with large data sets.
     convert_to_LargeDataSetForTextEmbeddings = function() {
+      # The result of the last conversion is reused as long as the embeddings and the information
+      # on the feature extractor are unchanged. identical() returns immediately for unchanged
+      # objects. A clone is returned so that adding data to the result does not change the cache.
+      if (is.null(private$conversion_cache)) {
+        private$conversion_cache <- new.env(parent = emptyenv())
+      }
+      cache <- private$conversion_cache
+      if (!is.null(cache$large_dataset) &&
+        identical(cache$embeddings, self$embeddings) &&
+        identical(cache$feature_extractor, private$feature_extractor)) {
+        return(cache$large_dataset$clone())
+      }
+
       new_data_set <- LargeDataSetForTextEmbeddings$new()
       new_data_set$configure(
         model_name = private$model_name,
@@ -470,8 +486,21 @@ EmbeddedText <- R6::R6Class(
         )
       }
 
-      new_data_set$add_embeddings_from_array(self$embeddings)
-      return(new_data_set)
+      # The embeddings are written batch by batch to an Arrow file. The data set is memory mapped
+      # and does not keep a second copy of the embeddings in memory.
+      embeddings_writer <- create_embeddings_writer(new_data_set)
+      n_cases <- self$n_rows()
+      if (n_cases > 0L) {
+        for (batch in get_batches_index(number_rows = n_cases, batch_size = 1000L)) {
+          embeddings_writer$write(self$embeddings[batch, , , drop = FALSE])
+        }
+        embeddings_writer$finish()
+      }
+
+      cache$embeddings <- self$embeddings
+      cache$feature_extractor <- private$feature_extractor
+      cache$large_dataset <- new_data_set
+      return(new_data_set$clone())
     },
     #--------------------------------------------------------------------------
     #' @description Number of rows.

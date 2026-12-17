@@ -8,11 +8,14 @@
 #' @export
 data.frame_to_py_dataset <- function(data_frame) {
   if (nrow(data_frame) == 1L) {
+    # A single row is duplicated because vectors of length one are converted to scalars.
+    # flatten_indices removes the indices mapping of the selection. Otherwise it would be
+    # passed on to every data set this data set is concatenated with.
     data_frame <- rbind(data_frame, data_frame)
     data_list <- as.list(data_frame)
     data_dict <- reticulate::dict(data_list)
     dataset <- datasets$Dataset$from_dict(mapping = data_dict)
-    dataset <- dataset$select(indices = list(0L))
+    dataset <- dataset$select(indices = list(0L))$flatten_indices()
   } else {
     data_list <- as.list(data_frame)
     data_dict <- reticulate::dict(data_list)
@@ -32,7 +35,8 @@ data.frame_to_py_dataset <- function(data_frame) {
 #' @family Utils Python Data Management Developers
 #' @export
 py_dataset_to_embeddings <- function(py_dataset) {
-  py_dataset$set_format("np")
+  # The format of py_dataset is not changed. extract_column_from_py_dataset reads the column
+  # with its own view.
   embeddings <- extract_column_from_py_dataset(py_dataset, "input")
   rownames(embeddings) <- as.character(extract_column_from_py_dataset(py_dataset, "id"))
   return(embeddings)
@@ -175,6 +179,11 @@ get_batches_index <- function(number_rows, batch_size, zero_based = FALSE) {
 reduce_to_unique <- function(dataset_to_reduce, column_name) {
   selected_column <- dataset_to_reduce$data$column(column_name)
   unique_values <- pyarrow$compute$unique(selected_column)
+  # Without duplicates the data set is returned unchanged. A selection would create an
+  # indices mapping that is passed on to every concatenated data set.
+  if (reticulate::py_len(unique_values) == dataset_to_reduce$num_rows) {
+    return(dataset_to_reduce)
+  }
   unique_indices <- pyarrow$compute$index_in(unique_values, selected_column)
   reduced_dataset <- dataset_to_reduce$select(unique_indices)
   return(reduced_dataset)
@@ -192,12 +201,14 @@ class_vector_to_py_dataset <- function(vector) {
   data_frame <- as.data.frame(vector)
   data_frame$id <- names(vector)
   colnames(data_frame) <- c("labels", "id")
-  if (length(data_frame) == 1L) {
+  if (nrow(data_frame) == 1L) {
+    # A single row is duplicated because vectors of length one are converted to scalars.
+    # flatten_indices removes the indices mapping of the selection.
     data_frame <- rbind(data_frame, data_frame)
     data_list <- as.list(data_frame)
     data_dict <- reticulate::dict(data_list)
     dataset <- datasets$Dataset$from_dict(data_dict)
-    dataset <- dataset$select(indices = list(0L))
+    dataset <- dataset$select(indices = list(0L))$flatten_indices()
   } else {
     data_list <- as.list(data_frame)
     data_dict <- reticulate::dict(data_list)
@@ -321,15 +332,14 @@ extract_column_from_py_dataset <- function(py_dataset, column_name, format = "R"
     }
   } else {
     if (format == "R") {
-      py_dataset$set_format("numpy")
-      r_column <- py_dataset[[column_name]]
+      # The format is set only for a view. py_dataset is not changed.
+      r_column <- py_dataset$with_format("numpy")[[column_name]]
       if (length(dim(r_column)) <= 1L) {
         r_column <- as.vector(r_column)
       }
       return(r_column)
     } else {
-      py_dataset$set_format(format)
-      r_column <- py_dataset[[column_name]]
+      r_column <- py_dataset$with_format(format)[[column_name]]
       if (format == "numpy") {
         r_column <- reticulate::r_to_py(r_column)
       }
