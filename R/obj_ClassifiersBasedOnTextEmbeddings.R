@@ -1316,8 +1316,8 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
     },
     #---------------------------------------------------------------------------
     prepare_data_for_training = function(data_targets, data_embeddings) {
-      # Transform target data
-      data_targets <- self$adjust_target_levels(data_targets)
+      # The DataManager assigns the labels to the target levels. The original labels are passed
+      # so that cases with a label that is not part of the target levels can be excluded.
 
       # Set up data
       if (inherits(data_embeddings, "EmbeddedText")) {

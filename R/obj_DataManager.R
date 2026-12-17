@@ -90,6 +90,7 @@ DataManagerClassifier <- R6::R6Class(
       private$prepare_datasets(
         data_embeddings = data_embeddings,
         data_targets = data_targets,
+        class_levels = class_levels,
         trace = trace
       )
 
@@ -507,7 +508,7 @@ DataManagerClassifier <- R6::R6Class(
         private$cluster <- NULL
       }
     },
-    prepare_datasets = function(data_embeddings, data_targets, trace) {
+    prepare_datasets = function(data_embeddings, data_targets, class_levels, trace) {
       if (inherits(data_embeddings, "EmbeddedText")) {
         data_set_embeddings <- data_embeddings$convert_to_LargeDataSetForTextEmbeddings()
         data_set_embeddings <- data_set_embeddings$get_dataset()
@@ -518,14 +519,34 @@ DataManagerClassifier <- R6::R6Class(
       n_init_cases <- data_set_embeddings$num_rows
       ids <- extract_column_from_py_dataset(data_set_embeddings, "id")
 
-      # Convert labels
-      data_targets <- na.omit(data_targets)
-      data_targets_names <- names(data_targets)
-      data_targets <- as.integer(data_targets) - 1L
-      names(data_targets) <- data_targets_names
+      # Convert labels to the zero based index of the class levels. A label that is not
+      # part of the class levels is invalid. These cases are neither labeled nor unlabeled.
+      # Otherwise they would be used as unlabeled data and could get pseudo labels.
+      target_values <- as.character(data_targets)
+      target_codes <- match(target_values, class_levels) - 1L
+      is_invalid <- !is.na(target_values) & is.na(target_codes)
+      is_valid <- !is.na(target_codes)
+
+      target_names <- names(data_targets)
+      data_targets <- target_codes[is_valid]
+      names(data_targets) <- target_names[is_valid]
+      invalid_ids <- setdiff(target_names[is_invalid], names(data_targets))
 
       # Label for every row of the data set. NA for cases without label.
       class_vector <- unname(data_targets[match(ids, names(data_targets))])
+
+      # Cases with an invalid label are excluded
+      is_excluded <- ids %in% invalid_ids
+      if (any(is_excluded)) {
+        excluded_ids <- unique(ids[is_excluded])
+        warning(
+          length(excluded_ids), " case(s) have a label which is not part of the class levels (",
+          paste(class_levels, collapse = ", "), "). These cases are excluded: ",
+          paste(utils::head(excluded_ids, 10L), collapse = ", "),
+          if (length(excluded_ids) > 10L) ", ..." else "",
+          call. = FALSE
+        )
+      }
 
       # Add labels to the data set before any selection. A data set without an indices mapping
       # only appends the new column. After a selection add_column would copy the whole data set.
@@ -541,7 +562,7 @@ DataManagerClassifier <- R6::R6Class(
       # Reduce to unique ids (first occurrence) and get indices for labeled-unlabeled split.
       # Both are realized with a single selection per subset.
       is_unique <- !duplicated(ids)
-      indices_unlabeled <- which(is_unique & is.na(class_vector)) - 1L
+      indices_unlabeled <- which(is_unique & is.na(class_vector) & !is_excluded) - 1L
       indices_labeled <- which(is_unique & !is.na(class_vector)) - 1L
 
       # Split data
