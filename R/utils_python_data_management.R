@@ -49,16 +49,9 @@ py_dataset_to_embeddings <- function(py_dataset) {
 #' @export
 prepare_r_array_for_dataset <- function(r_array) {
   if (!is.null(r_array)) {
-    tmp_np_array <- reticulate::r_to_py(
-      np$squeeze(np$split(reticulate::np_array(r_array), as.integer(nrow(r_array)), axis = 0L))
-    )
-    if (length(tmp_np_array$shape) == 2L) {
-      tmp_np_array <- np$expand_dims(
-        tmp_np_array,
-        1L
-      )
-    }
-    return(tmp_np_array)
+    # np_array keeps the shape (cases, times, features) and returns a C-contiguous array.
+    # The data type stays float64 like the input column of all existing data sets.
+    return(reticulate::np_array(r_array, dtype = "float64", order = "C"))
   } else {
     return(NULL)
   }

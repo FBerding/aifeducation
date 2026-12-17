@@ -126,6 +126,56 @@ create_sc_tasks_and_config <- function(sequence_length, target, max_k, min_k) {
   return(input)
 }
 
+#-----------------------------------------------------------------------------
+#' @title Create work units for generating synthetic cases in parallel
+#' @description Function combines the tasks from `create_sc_tasks_and_config` into work units for the workers. All tasks
+#'   of a group of sequence lengths use the same cases and columns. This part of the matrix is created once per group
+#'   and is only sent with the work units of that group. The tasks of a group are split into at most `n_workers` work
+#'   units. Thus, every part of the matrix is transferred at most `n_workers` times.
+#' @param tasks `list` of tasks created by `create_sc_tasks_and_config`.
+#' @param matrix_form Named `matrix` containing the text embeddings in a matrix form.
+#' @param target Named `factor` containing the labels of the corresponding embeddings.
+#' @param features `int` for the number of features within each sequence.
+#' @param n_workers `int` Number of workers.
+#' @return `list` of work units in the order of the tasks. Every work unit contains:
+#'   * `matrix_form`: Part of the matrix for the cases and sequence length of the group.
+#'   * `target`: Labels of the selected cases.
+#'   * `tasks`: `list` of tasks with the components `cat`, `required_cases`, and `k`.
+#'
+#' @family Utils Developers
+#' @keywords internal
+#' @noRd
+create_sc_work_units <- function(tasks, matrix_form, target, features, n_workers) {
+  work_units <- list()
+  if (length(tasks) == 0L) {
+    return(work_units)
+  }
+
+  # Tasks are created group by group. All tasks of a group share chunks and selected_cases.
+  group_keys <- vapply(tasks, function(task) as.numeric(task$chunks), numeric(1L))
+  for (key in unique(group_keys)) {
+    group_tasks <- tasks[group_keys == key]
+    selected_cases <- group_tasks[[1L]]$selected_cases
+    group_matrix <- matrix_form[selected_cases, seq_len(key * features), drop = FALSE]
+    group_target <- target[selected_cases]
+
+    pieces <- parallel::splitIndices(
+      nx = length(group_tasks),
+      ncl = min(length(group_tasks), max(1L, n_workers))
+    )
+    for (piece in pieces) {
+      work_units[[length(work_units) + 1L]] <- list(
+        matrix_form = group_matrix,
+        target = group_target,
+        tasks = lapply(group_tasks[piece], function(task) {
+          list(cat = task$cat, required_cases = task$required_cases, k = task$k)
+        })
+      )
+    }
+  }
+  return(work_units)
+}
+
 
 #-----------------------------------------------------------------------------
 #' @title Create synthetic cases for balancing training data
@@ -166,62 +216,66 @@ get_synthetic_cases_from_matrix <- function(matrix_form,
     max_k = max_k
   )
 
-  index <- 1
+  # Every work unit carries only the part of the matrix its tasks need
+  work_units <- create_sc_work_units(
+    tasks = input,
+    matrix_form = matrix_form,
+    target = target,
+    features = features,
+    n_workers = foreach::getDoParWorkers()
+  )
+
+  unit <- NULL
   result_list <- foreach::foreach(
-    index = seq_len(length(input)),
+    unit = work_units,
     .export = "create_synthetic_units_from_matrix",
     .errorhandling = "pass"
   ) %dopar% {
-    tmp_results <- create_synthetic_units_from_matrix(
-      matrix_form = matrix_form[
-        input[[index]]$selected_cases,
-        c(1L:(input[[index]]$chunks * features))
-      ],
-      target = target[input[[index]]$selected_cases],
-      required_cases = input[[index]]$required_cases,
-      k = input[[index]]$k,
-      method = method,
-      cat = input[[index]]$cat
-    )
-  }
-
-  # get number of synthetic cases
-  n_syn_cases <- 0L
-  for (i in seq_len(length(result_list))) {
-    if (!is.null(result_list[[i]]$syntetic_embeddings)) {
-      n_syn_cases <- n_syn_cases + nrow(result_list[[i]]$syntetic_embeddings)
-    }
-  }
-
-  syntetic_embeddings <- matrix(
-    data = pad_value,
-    nrow = n_syn_cases,
-    ncol = times * features
-  )
-  colnames(syntetic_embeddings) <- colnames(matrix_form)
-  syntetic_embeddings <- as.data.frame(syntetic_embeddings)
-  syntetic_targets <- NULL
-
-  n_row <- 0L
-  names_vector <- NULL
-  for (i in seq_len(length(result_list))) {
-    if (!is.null(result_list[[i]]$syntetic_embeddings)) {
-      syntetic_embeddings[
-        (n_row + 1L):(n_row + nrow(result_list[[i]]$syntetic_embeddings)),
-        c(seq_len(ncol(result_list[[i]]$syntetic_embeddings)))
-      ] <- result_list[[i]]$syntetic_embeddings[, c(seq_len(ncol(result_list[[i]]$syntetic_embeddings)))]
-      syntetic_targets <- append(syntetic_targets, values = result_list[[i]]$syntetic_targets)
-      n_row <- n_row + nrow(result_list[[i]]$syntetic_embeddings)
-      names_vector <- append(
-        x = names_vector,
-        values = rownames(result_list[[i]]$syntetic_embeddings)
+    # An error only affects the task that raised it
+    lapply(unit$tasks, function(task) {
+      tryCatch(
+        create_synthetic_units_from_matrix(
+          matrix_form = unit$matrix_form,
+          target = unit$target,
+          required_cases = task$required_cases,
+          k = task$k,
+          method = method,
+          cat = task$cat
+        ),
+        error = function(e) e
       )
-    }
+    })
   }
+
+  # One result per task in the order of the tasks. A failed work unit returns a single condition.
+  result_list <- unlist(
+    lapply(result_list, function(x) if (inherits(x, "condition")) list(x) else x),
+    recursive = FALSE
+  )
+  result_list <- Filter(function(x) !is.null(x$syntetic_embeddings), result_list)
+
+  # Pad every block to the full number of columns and bind all blocks at once
+  n_cols <- times * features
+  if (length(result_list) > 0L) {
+    blocks <- lapply(result_list, function(x) {
+      block <- as.matrix(x$syntetic_embeddings)
+      colnames(block) <- NULL
+      if (ncol(block) < n_cols) {
+        block <- cbind(block, matrix(data = as.numeric(pad_value), nrow = nrow(block), ncol = n_cols - ncol(block)))
+      }
+      return(block)
+    })
+    syntetic_matrix <- do.call(rbind, blocks)
+    syntetic_targets <- unlist(lapply(result_list, function(x) x$syntetic_targets))
+  } else {
+    syntetic_matrix <- matrix(data = as.numeric(pad_value), nrow = 0L, ncol = n_cols)
+    syntetic_targets <- NULL
+  }
+  names_vector <- rownames(syntetic_matrix)
 
   # Transform matrix back to array
   syntetic_embeddings <- matrix_to_array_c(
-    matrix = as.matrix(syntetic_embeddings),
+    matrix = syntetic_matrix,
     times = times,
     features = features
   )

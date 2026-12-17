@@ -362,10 +362,19 @@ DataManagerClassifier <- R6::R6Class(
         inc_pseudo_data = inc_pseudo_data
       )
 
-      # Set up parallel processing
+      # Set up parallel processing. The cluster is reused for all folds and steps.
       requireNamespace(package = "foreach", quietly = TRUE)
-      cl <- parallel::makeCluster(self$config$n_cores)
-      doParallel::registerDoParallel(cl)
+      doParallel::registerDoParallel(private$get_cluster())
+
+      # An interrupted or failed computation can leave results on the connections
+      # to the workers. In this case the cluster is stopped and created again on the next call.
+      completed <- FALSE
+      on.exit(
+        if (!completed) {
+          private$stop_cluster()
+        },
+        add = TRUE
+      )
 
       # Create Synthetic Cases
       syn_cases <- get_synthetic_cases_from_matrix(
@@ -384,10 +393,7 @@ DataManagerClassifier <- R6::R6Class(
         pad_value = self$config$pad_value
       )
 
-      # Unload cluster for parallel processing
-      if (!is.null(cl)) {
-        parallel::stopCluster(cl)
-      }
+      completed <- TRUE
 
       # Post-process synthetic cases
       embeddings_syntehtic <- syn_cases$syntetic_embeddings
@@ -402,9 +408,12 @@ DataManagerClassifier <- R6::R6Class(
       )
       idx_non_zero_length <- which(x = (seq_length > 0L))
 
-      # exclude cases with zero length
-      embeddings_syntehtic <- embeddings_syntehtic[idx_non_zero_length, , , drop = FALSE]
-      targets_synthetic <- targets_synthetic[idx_non_zero_length]
+      # exclude cases with zero length. The array is only copied if cases are removed.
+      if (length(idx_non_zero_length) < length(seq_length)) {
+        embeddings_syntehtic <- embeddings_syntehtic[idx_non_zero_length, , , drop = FALSE]
+        targets_synthetic <- targets_synthetic[idx_non_zero_length]
+        seq_length <- seq_length[idx_non_zero_length]
+      }
 
       if (dim(embeddings_syntehtic)[1L] > 1L) {
         # Add or replace current dataset for synthetic cases
@@ -414,12 +423,7 @@ DataManagerClassifier <- R6::R6Class(
               id = rownames(embeddings_syntehtic),
               input = prepare_r_array_for_dataset(embeddings_syntehtic),
               labels = reticulate::np_array(targets_synthetic, dtype = "int64"),
-              length = get_n_chunks(
-                text_embeddings = embeddings_syntehtic,
-                features = self$config$features,
-                times = self$config$times,
-                pad_value = self$config$pad_value
-              )
+              length = seq_length
             ),
             convert = FALSE
           )
@@ -495,9 +499,24 @@ DataManagerClassifier <- R6::R6Class(
     labeled_ids = NULL,
     labeled_labels = NULL,
     unlabeled_ids = NULL,
+    cluster = NULL,
     finalize = function() {
+      private$stop_cluster()
       unlink(x = private$cache_dir, recursive = TRUE)
       gc()
+    },
+    # Returns the cluster for parallel processing. The cluster is created on the first request.
+    get_cluster = function() {
+      if (is.null(private$cluster)) {
+        private$cluster <- parallel::makeCluster(self$config$n_cores)
+      }
+      return(private$cluster)
+    },
+    stop_cluster = function() {
+      if (!is.null(private$cluster)) {
+        try(parallel::stopCluster(private$cluster), silent = TRUE)
+        private$cluster <- NULL
+      }
     },
     prepare_datasets = function(data_embeddings, data_targets, trace) {
       if (inherits(data_embeddings, "EmbeddedText")) {
