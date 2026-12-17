@@ -412,3 +412,48 @@ class EmbeddingsDatasetWriter:
         self.writer.finalize()
         self.writer.close()
         return Dataset.from_file(self.path)
+
+
+# ---------------------------------------------------------------------------
+# Data sets of raw texts
+# ---------------------------------------------------------------------------
+
+
+def _as_string_list(values: Any) -> list:
+    # A vector with a single element arrives from R as a scalar.
+    if values is None or isinstance(values, (str, bytes)):
+        values = [values]
+    return [None if value is None else str(value) for value in values]
+
+
+class TextsDatasetWriter:
+    """Writes raw texts batch by batch to an Arrow file.
+
+    All columns are stored as strings. The data set returned by finalize is
+    memory mapped. The batches are not kept in memory and do not have to be
+    concatenated.
+    """
+
+    def __init__(self, path: str, columns: Any) -> None:
+        self.path = path
+        self.columns = _as_string_list(columns)
+        self.features = Features({name: Value("string") for name in self.columns})
+        self.writer = ArrowWriter(features=self.features, path=path)
+        self.n_rows = 0
+
+    def write(self, batch: dict[str, Any]) -> None:
+        arrays = [
+            pa.array(_as_string_list(batch[name]), type=pa.string())
+            for name in self.columns
+        ]
+        lengths = {len(array) for array in arrays}
+        if len(lengths) != 1:
+            raise ValueError("All columns of a batch must have the same number of rows.")
+        table = pa.Table.from_arrays(arrays, schema=self.features.arrow_schema)
+        self.writer.write_table(table)
+        self.n_rows += table.num_rows
+
+    def finalize(self) -> Dataset:
+        self.writer.finalize()
+        self.writer.close()
+        return Dataset.from_file(self.path)

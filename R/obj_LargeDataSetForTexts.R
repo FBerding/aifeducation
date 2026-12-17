@@ -88,16 +88,16 @@ LargeDataSetForText <- R6::R6Class(
           batch_size = batch_size
         )
 
-        # Process every batch
-        list_datasets <- list()
+        # Process every batch. The batches are written to an Arrow file. They are not kept
+        # in memory and are not concatenated at the end.
+        texts_writer <- private$create_texts_writer()
         last_log <- NULL
         for (i in 1L:n_batches) {
           chunk <- private$get_batch(batches[[i]],
             file_paths = file_paths,
             clean_text = clean_text
           )
-          chunk_dataset <- data.frame_to_py_dataset(chunk)
-          list_datasets[i] <- list(chunk_dataset)
+          texts_writer$write(reticulate::dict(as.list(chunk)))
           if (trace) {
             message(
               get_time_stamp(),
@@ -120,11 +120,8 @@ LargeDataSetForText <- R6::R6Class(
           )
         }
 
-        # concatenate datasets
-        new_dataset <- datasets$concatenate_datasets(dsets = list_datasets, axis = 0L)
-
-        # Add new dataset
-        private$add(new_dataset)
+        # Add new dataset. The data set is memory mapped.
+        private$add(texts_writer$finalize())
       }
     },
 
@@ -184,17 +181,16 @@ LargeDataSetForText <- R6::R6Class(
           batch_size = batch_size
         )
 
-        # Process every batch
-        list_datasets <- list()
+        # Process every batch. The batches are written to an Arrow file. They are not kept
+        # in memory and are not concatenated at the end.
+        texts_writer <- private$create_texts_writer()
         last_log <- NULL
-
         for (i in 1L:n_batches) {
           chunk <- private$get_batch(batches[[i]],
             file_paths = file_paths,
             clean_text = clean_text
           )
-          chunk_dataset <- data.frame_to_py_dataset(chunk)
-          list_datasets[i] <- list(chunk_dataset)
+          texts_writer$write(reticulate::dict(as.list(chunk)))
           if (trace) {
             message(
               get_time_stamp(),
@@ -217,11 +213,8 @@ LargeDataSetForText <- R6::R6Class(
           )
         }
 
-        # concatenate datasets
-        new_dataset <- datasets$concatenate_datasets(dsets = list_datasets, axis = 0L)
-
-        # Add new dataset
-        private$add(new_dataset)
+        # Add new dataset. The data set is memory mapped.
+        private$add(texts_writer$finalize())
       }
     },
 
@@ -453,39 +446,43 @@ LargeDataSetForText <- R6::R6Class(
         all.files = TRUE,
         full.names = TRUE,
         recursive = TRUE,
-        pattern = paste0("*", file_type)
+        # Only files with the given extension. The dot is escaped and the extension must be at the end.
+        pattern = paste0("\\", file_type, "$")
       )
       if (length(file_paths) > 0L) {
         file_paths <- private$clean_path(file_paths)
       }
       return(file_paths)
     },
+    # Names of the files with additional information. Columns of the data set and file names.
+    metadata_files = c(
+      bib_entry = "bib_entry.txt",
+      license = "license.txt",
+      url_license = "url_license.txt",
+      text_license = "text_license.txt",
+      url_source = "url_source.txt"
+    ),
     clean_path = function(paths) {
-      new_paths <- vector(length = length(paths))
-      new_paths[] <- NA
-      for (i in seq_len(length(paths))) {
-        path <- paths[i]
-        bib_entry_path <- file.path(
-          dirname(path), "bib_entry.txt"
-        )
-        licence_path <- file.path(
-          dirname(path), "license.txt"
-        )
-        license_text_path <- file.path(
-          dirname(path), "text_license.txt"
-        )
-        url_licence_path <- file.path(
-          dirname(path), "url_license.txt"
-        )
-        url_source_path <- file.path(
-          dirname(path), "url_source.txt"
-        )
-        path_list <- c(bib_entry_path, licence_path, license_text_path, url_licence_path, url_source_path)
-        if (!path %in% path_list) {
-          new_paths[i] <- path
-        }
+      # Files with additional information are not part of the raw texts
+      return(paths[!basename(paths) %in% private$metadata_files])
+    },
+    read_metadata_file = function(file_path) {
+      # Returns NA for missing or empty files. Files with several lines are combined into one string.
+      if (!file.exists(file_path)) {
+        return(NA)
       }
-      return(na.omit(new_paths))
+      lines <- readLines(con = file_path, warn = FALSE)
+      if (length(lines) == 0L) {
+        return(NA)
+      }
+      return(paste(lines, collapse = "\n"))
+    },
+    create_texts_writer = function() {
+      writer <- aife$CLSDatasets$TextsDatasetWriter(
+        path = file.path(create_and_get_tmp_dir(), paste0(generate_id(15L), ".arrow")),
+        columns = c("id", "text", names(private$metadata_files))
+      )
+      return(writer)
     },
     get_batch = function(batch, file_paths, clean_text = TRUE) {
       col_names <- c(
@@ -519,44 +516,12 @@ LargeDataSetForText <- R6::R6Class(
         }
         tmp_data[i, 2L] <- tmp_text
 
-        # Bib_entry
-        file_path <- file.path(dirname(file_paths[index]), "bib_entry.txt")
-        if (file.exists(file_path)) {
-          tmp_data[i, 3L] <- readLines(con = file_path, warn = FALSE)
-        } else {
-          tmp_data[i, 3L] <- NA
-        }
-
-        # License
-        file_path <- file.path(dirname(file_paths[index]), "license.txt")
-        if (file.exists(file_path)) {
-          tmp_data[i, 4L] <- readLines(con = file_path, warn = FALSE)
-        } else {
-          tmp_data[i, 4L] <- NA
-        }
-
-        # URL License
-        file_path <- file.path(dirname(file_paths[index]), "url_license.txt")
-        if (file.exists(file_path)) {
-          tmp_data[i, 5L] <- readLines(con = file_path, warn = FALSE)
-        } else {
-          tmp_data[i, 5L] <- NA
-        }
-
-        # Text License
-        file_path <- file.path(dirname(file_paths[index]), "text_license.txt")
-        if (file.exists(file_path)) {
-          tmp_data[i, 6L] <- readLines(con = file_path, warn = FALSE)
-        } else {
-          tmp_data[i, 6L] <- NA
-        }
-
-        # URL Source
-        file_path <- file.path(dirname(file_paths[index]), "url_source.txt")
-        if (file.exists(file_path)) {
-          tmp_data[i, 7L] <- readLines(con = file_path, warn = FALSE)
-        } else {
-          tmp_data[i, 7L] <- NA
+        # Additional information stored in the folder of the file
+        folder <- dirname(file_paths[index])
+        for (column in names(private$metadata_files)) {
+          tmp_data[i, column] <- private$read_metadata_file(
+            file.path(folder, private$metadata_files[[column]])
+          )
         }
       }
       return(as.data.frame(tmp_data))
