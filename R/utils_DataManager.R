@@ -116,7 +116,8 @@ create_sc_tasks_and_config <- function(sequence_length, target, max_k, min_k) {
           stop("Error in required_cases_vector.")
         }
 
-        ids <- which(required_cases_vector > 1L)
+        # A gap of a single case remains as a single case for one k and must create a task, too
+        ids <- which(required_cases_vector > 0L)
         for (id in ids) {
           input[[length(input) + 1L]] <- list(
             cat = as.character(cat),

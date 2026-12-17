@@ -60,6 +60,21 @@ for (aug_num in aug_nums) {
   })
 }
 
+test_that("tasks for synthetic cases fill every gap", {
+  for (gap in 1L:10L) {
+    gap_target <- factor(c(rep("a", 20L), rep("b", 20L - gap)))
+    tasks <- create_sc_tasks_and_config(
+      sequence_length = rep(1L, length(gap_target)),
+      target = gap_target,
+      max_k = 4L,
+      min_k = 1L
+    )
+    required_cases <- vapply(tasks, function(task) as.numeric(task$required_cases), numeric(1L))
+    expect_equal(sum(required_cases), gap, info = paste("gap:", gap))
+    expect_true(all(required_cases > 0L), info = paste("gap:", gap))
+  }
+})
+
 test_that("synthetic cases are reproducible with set.seed", {
   sc_times <- 3L
   sc_features <- 8L
