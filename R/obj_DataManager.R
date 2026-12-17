@@ -137,13 +137,13 @@ DataManagerClassifier <- R6::R6Class(
     #' @description Method for requesting the complete labeled data set.
     #' @return Returns an object of class `datasets.arrow_dataset.Dataset` containing all cases with labels.
     get_labeled_data = function() {
-      return(self$datasets$data_labeled)
+      return(private$numpy_view(self$datasets$data_labeled))
     },
 
     #' @description Method for requesting the complete unlabeled data set.
     #' @return Returns an object of class `datasets.arrow_dataset.Dataset` containing all cases without labels.
     get_unlabeled_data = function() {
-      return(self$datasets$data_unlabeled)
+      return(private$numpy_view(self$datasets$data_unlabeled))
     },
 
     #' @description Method for requesting the assignments to train, validation, and test data sets for every fold and
@@ -197,12 +197,10 @@ DataManagerClassifier <- R6::R6Class(
     get_statistics = function() {
       if (!is.null(self$datasets)) {
         if (!is.null(self$datasets$data_labeled)) {
-          self$datasets$data_labeled$set_format("np")
           length_labeled <- extract_column_from_py_dataset(self$datasets$data_labeled, "length")
-          labels_labeled <- extract_column_from_py_dataset(self$datasets$data_labeled, "labels")
+          labels_labeled <- private$labeled_labels
 
           if (!is.null(self$datasets$data_unlabeled)) {
-            self$datasets$data_unlabeled$set_format("np")
             length_unlabeled <- extract_column_from_py_dataset(self$datasets$data_unlabeled, "length")
             labels_unlabeled <- rep(NA, times = length(length_unlabeled))
           } else {
@@ -262,30 +260,34 @@ DataManagerClassifier <- R6::R6Class(
 
       requested_datasets <- list()
 
+      # The returned data sets are views with the numpy format. The format of the stored
+      # data sets is not changed.
       if (inc_labeled) {
-        self$datasets$data_labeled$set_format("np")
-        requested_datasets[length(requested_datasets) + 1L] <- list(self$datasets$data_labeled$select(
-          as.integer(self$samples[[self$state$iteration]]$train)
+        requested_datasets[length(requested_datasets) + 1L] <- list(private$select_labeled(
+          self$samples[[self$state$iteration]]$train
         ))
       }
 
       if (inc_synthetic) {
         if (!is.null(self$datasets$data_labeled_synthetic)) {
-          self$datasets$data_labeled_synthetic$set_format("np")
-          requested_datasets[length(requested_datasets) + 1L] <- list(self$datasets$data_labeled_synthetic)
+          requested_datasets[length(requested_datasets) + 1L] <- list(
+            private$numpy_view(self$datasets$data_labeled_synthetic)
+          )
         }
       }
 
       if (inc_pseudo_data) {
         if (!is.null(self$datasets$data_labeled_pseudo)) {
-          self$datasets$data_labeled_pseudo$set_format("np")
-          requested_datasets[length(requested_datasets) + 1L] <- list(self$datasets$data_labeled_pseudo)
+          requested_datasets[length(requested_datasets) + 1L] <- list(
+            private$numpy_view(self$datasets$data_labeled_pseudo)
+          )
         }
       }
       if (inc_unlabeled) {
         if (!is.null(self$datasets$data_unlabeled)) {
-          self$datasets$data_unlabeled$set_format("np")
-          requested_datasets[length(requested_datasets) + 1L] <- list(self$datasets$data_unlabeled)
+          requested_datasets[length(requested_datasets) + 1L] <- list(
+            private$numpy_view(self$datasets$data_unlabeled)
+          )
         }
       }
 
@@ -306,7 +308,7 @@ DataManagerClassifier <- R6::R6Class(
     #'   with all requested transformations for validation. The corresponding data set for training can be requested
     #'   with `get_dataset` and the corresponding data set for testing with `get_test_dataset`.
     get_val_dataset = function() {
-      return(self$datasets$data_labeled$select(as.integer(self$samples[[self$state$iteration]]$val)))
+      return(private$select_labeled(self$samples[[self$state$iteration]]$val))
     },
 
     #' @description Method for requesting a data set for testing depending in the current state of the
@@ -316,7 +318,7 @@ DataManagerClassifier <- R6::R6Class(
     #'   with `get_dataset` and the corresponding data set for validation with `get_val_dataset`.
     get_test_dataset = function() {
       if (self$state$iteration <= self$get_n_folds()) {
-        return(self$datasets$data_labeled$select(as.integer(self$samples[[self$state$iteration]]$test)))
+        return(private$select_labeled(self$samples[[self$state$iteration]]$test))
       } else {
         return(NULL)
       }
@@ -366,7 +368,6 @@ DataManagerClassifier <- R6::R6Class(
       doParallel::registerDoParallel(cl)
 
       # Create Synthetic Cases
-      tmp_data$set_format("np")
       syn_cases <- get_synthetic_cases_from_matrix(
         matrix_form = aife$HF$py_functions$get_matrix_form(
           dataset = tmp_data,
@@ -390,7 +391,7 @@ DataManagerClassifier <- R6::R6Class(
 
       # Post-process synthetic cases
       embeddings_syntehtic <- syn_cases$syntetic_embeddings
-      targets_synthetic <- as.numeric(as.character(syn_cases$syntetic_targets))
+      targets_synthetic <- as.integer(as.character(syn_cases$syntetic_targets))
 
       # Check if cases with zero length are included
       seq_length <- get_n_chunks(
@@ -412,7 +413,7 @@ DataManagerClassifier <- R6::R6Class(
             list(
               id = rownames(embeddings_syntehtic),
               input = prepare_r_array_for_dataset(embeddings_syntehtic),
-              labels = targets_synthetic,
+              labels = reticulate::np_array(targets_synthetic, dtype = "int64"),
               length = get_n_chunks(
                 text_embeddings = embeddings_syntehtic,
                 features = self$config$features,
@@ -463,7 +464,7 @@ DataManagerClassifier <- R6::R6Class(
           list(
             id = rownames(inputs),
             input = prepare_r_array_for_dataset(inputs),
-            labels = as.numeric(labels) - 1L,
+            labels = reticulate::np_array(as.integer(labels) - 1L, dtype = "int64"),
             length = get_n_chunks(
               text_embeddings = inputs,
               features = self$config$features,
@@ -479,24 +480,13 @@ DataManagerClassifier <- R6::R6Class(
     #' @description Method for requesting the minimal number of cases over all folds
     #' and over training and validation. Test data is excluded.
     #' @return Returns an integer.
-    get_min_n=function(){
-      sample_list=self$get_samples()
-      n_vector=vector()
-      for(i in seq_along(sample_list)){
-                          sub_list=sample_list[[i]]
-        for (j in seq_along(sub_list)){
-          if (j<=2L){
-          sub_sub_list=sub_list[[j]]
-          if(!is.null(sub_sub_list)){
-            n_vector=append(x=n_vector,
-                            values = length(sub_sub_list)
-                            )
-          }
-        }
-        }
-      }
-      min_n=min(n_vector,na.rm = TRUE)
-      return(min_n)
+    get_min_n = function() {
+      # Number of cases of the train and validation samples (the first two elements of every sample)
+      n_vector <- unlist(lapply(self$get_samples(), function(sample) {
+        train_val <- sample[seq_len(min(2L, length(sample)))]
+        lengths(Filter(Negate(is.null), train_val))
+      }))
+      return(min(n_vector, na.rm = TRUE))
     }
     #-----------------------------------------------------------------------------
   ),
@@ -523,7 +513,7 @@ DataManagerClassifier <- R6::R6Class(
       # Convert labels
       data_targets <- na.omit(data_targets)
       data_targets_names <- names(data_targets)
-      data_targets <- as.numeric(data_targets) - 1L
+      data_targets <- as.integer(data_targets) - 1L
       names(data_targets) <- data_targets_names
 
       # Label for every row of the data set. NA for cases without label.
@@ -531,7 +521,14 @@ DataManagerClassifier <- R6::R6Class(
 
       # Add labels to the data set before any selection. A data set without an indices mapping
       # only appends the new column. After a selection add_column would copy the whole data set.
-      data_set_embeddings <- data_set_embeddings$add_column("labels", np$array(class_vector))
+      # Labels are stored as int64. Cases without a label are null.
+      labels_values <- class_vector
+      labels_values[is.na(labels_values)] <- 0L
+      labels_column <- pyarrow$array(
+        reticulate::np_array(labels_values, dtype = "int64"),
+        mask = reticulate::np_array(is.na(class_vector))
+      )
+      data_set_embeddings <- data_set_embeddings$add_column("labels", labels_column)
 
       # Reduce to unique ids (first occurrence) and get indices for labeled-unlabeled split.
       # Both are realized with a single selection per subset.
@@ -569,8 +566,20 @@ DataManagerClassifier <- R6::R6Class(
     },
     #--------------------------------------------------------------------------
     get_all_labels = function() {
-      self$datasets$data_labeled$set_format("np")
       return(private$labeled_labels)
+    },
+    #--------------------------------------------------------------------------
+    # Returns a view of the data set with the numpy format. The data set itself is not changed.
+    # Hugging Face data sets do not copy their arrow tables for this view.
+    numpy_view = function(dataset) {
+      if (is.null(dataset)) {
+        return(NULL)
+      }
+      return(dataset$with_format("numpy"))
+    },
+    # Selects cases of the labeled data by their zero based indices
+    select_labeled = function(indices) {
+      return(private$numpy_view(self$datasets$data_labeled)$select(as.integer(indices)))
     },
     #-------------------------------------------------------------------------
     check_and_calculate_number_folds = function(folds) {
@@ -640,61 +649,36 @@ DataManagerClassifier <- R6::R6Class(
       min_freq <- min(freq_cat)
 
 
-      final_assignments <- NULL
-      for (cat in categories) {
-        condition <- (sample_target == cat)
-        focused_targets <- subset(
-          x = sample_target,
-          subset = condition
-        )
+      assignments_per_category <- lapply(categories, function(cat) {
+        focused_targets <- sample_target[sample_target == cat]
         n_cases <- length(focused_targets)
 
-        cases_per_fold <- vector(length = k_folds)
-        cases_per_fold[] <- ceiling(n_cases / k_folds)
-
+        # Distribute the cases as equally as possible. The first folds lose one case
+        # if the cases cannot be distributed equally.
+        cases_per_fold <- rep(ceiling(n_cases / k_folds), times = k_folds)
         delta <- sum(cases_per_fold) - n_cases
         if (delta > 0L) {
-          for (i in 1L:delta) {
-            cases_per_fold[1L + (i - 1L) %% k_folds] <- cases_per_fold[1L + (i - 1L) %% k_folds] - 1L
-          }
+          cases_per_fold <- cases_per_fold - tabulate(1L + (seq_len(delta) - 1L) %% k_folds, nbins = k_folds)
         }
 
-        possible_assignments <- NULL
-        for (i in seq_len(length(cases_per_fold))) {
-          possible_assignments <- append(
-            x = possible_assignments,
-            values = rep.int(
-              x = i,
-              times = cases_per_fold[i]
-            )
-          )
-        }
-
+        possible_assignments <- rep.int(x = seq_len(k_folds), times = cases_per_fold)
         assignments <- sample(
           x = possible_assignments,
           size = length(possible_assignments),
           replace = FALSE
         )
         names(assignments) <- names(focused_targets)
-        final_assignments <- append(
-          x = final_assignments,
-          values = assignments
-        )
-      }
+        return(assignments)
+      })
+      final_assignments <- unlist(assignments_per_category)
 
-      val_sample <- NULL
-      for (i in 1L:k_folds) {
-        condition <- (final_assignments == i)
-        val_sample[i] <- list(names(subset(
-          x = final_assignments,
-          subset = condition
-        )))
-      }
+      val_sample <- lapply(seq_len(k_folds), function(i) {
+        names(final_assignments)[final_assignments == i]
+      })
 
-      train_sample <- NULL
-      for (i in 1L:k_folds) {
-        train_sample[i] <- list(setdiff(x = names(sample_target), y = val_sample[[i]]))
-      }
+      train_sample <- lapply(val_sample, function(val_cases) {
+        setdiff(x = names(sample_target), y = val_cases)
+      })
 
       unlabeled_cases <- setdiff(x = names(target), y = c(val_sample[[1L]], train_sample[[1L]]))
 
