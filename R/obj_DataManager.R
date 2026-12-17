@@ -320,8 +320,10 @@ DataManagerClassifier <- R6::R6Class(
     #'   belonging to the current state of the DataManagerClassifier. The synthetic cases are generated separately for
     #'   every sequence length. Within every sequence length, the classes are filled up to the frequency of the most
     #'   frequent class of this sequence length. Classes with at most four cases of a sequence length get no synthetic
-    #'   cases for this sequence length. Thus, the distribution of the classes across all cases can remain imbalanced.
-    #'   See [get_synthetic_cases_from_matrix] for details.
+    #'   cases for this sequence length. The classes are balanced only within the training data of the current fold
+    #'   (and the cases with pseudo labels if requested). Synthetic cases whose chunks all consist of padding are
+    #'   removed. Thus, the distribution of the classes across all cases can remain imbalanced. See
+    #'   [get_synthetic_cases_from_matrix] for the exact conditions.
     #' @param  trace `bool` If `TRUE` information on the process are printed to the console.
     #' @param inc_pseudo_data `bool` If `TRUE` data with pseudo labels are used in addition to the labeled data for
     #'   generating synthetic cases.

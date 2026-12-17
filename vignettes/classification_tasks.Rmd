@@ -1245,6 +1245,23 @@ and social science, some special training steps are integrated for all models.
     sequence length gets no synthetic cases for this sequence length.
     Thus, the classes are balanced within every sequence length, but the
     distribution of the classes across all cases can remain imbalanced.
+    This is the case if
+
+    -   a class has at most four cases in a sequence length (including
+        classes without any case in this sequence length). Across all
+        cases, the classes are only balanced if every class is the most
+        frequent class or has more than four cases in every sequence
+        length.
+    -   KNNOR cannot create enough valid synthetic cases. A synthetic case
+        is only valid if its *k* nearest neighbors all belong to the same
+        group (the class or the other classes). If not all requested cases
+        for a class, sequence length, and *k* can be created, none of these
+        cases are added. This happens mainly if a class strongly overlaps
+        with the other classes.
+
+    The balancing refers to the training data of the current fold (and
+    the cases with pseudo labels). See `get_synthetic_cases_from_matrix()`
+    for details and an example.
 
 -   **Pseudo-Labeling:** This technique is relevant if you have labeled
     target data and a large number of unlabeled target data. The idea is to integrate

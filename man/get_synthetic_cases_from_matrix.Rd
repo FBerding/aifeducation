@@ -48,13 +48,30 @@ get_synthetic_cases_from_matrix(
 This function creates synthetic cases for balancing the training with classifier models.
 }
 \details{
-The synthetic cases are generated separately for every sequence length (number of chunks). Within the
-cases of a sequence length, every class is filled up to the frequency of the most frequent class of this sequence
-length. Only the chunks of this sequence length are used for generating the cases. The remaining chunks are
-padded with \code{pad_value}. A class with at most four cases of a sequence length gets no synthetic cases for this
-sequence length. Thus, the synthetic cases balance the classes within every
-sequence length. The distribution of the classes across all cases can remain imbalanced, for example if a class
-occurs mainly in sequence lengths in which it has only a few cases.
+The synthetic cases are generated separately for every sequence length (number of chunks). Only the
+cases of this sequence length and only their chunks are used. The remaining chunks of the synthetic cases are
+padded with \code{pad_value}. Within a sequence length, the most frequent class defines the target frequency. Every
+other class is filled up to this frequency. For generating the cases of a class, the problem is reduced to two
+classes (the class vs. all other classes of this sequence length). The required cases of a class are split across
+all \code{k} between \code{min_k} and \code{max_k}. \code{k} is limited to the number of cases of the class minus two.
+
+The classes remain imbalanced under the following conditions:
+\itemize{
+\item \strong{Few cases of a class within a sequence length:} A class with at most four cases of a sequence length gets no
+synthetic cases for this sequence length. This includes classes without any case of this sequence length.
+\item \strong{Balancing across all cases:} Every sequence length is balanced on its own. The frequency of a class across
+all cases is the sum of its frequencies in all sequence lengths. The classes are balanced across all cases only
+if every class is filled up in every sequence length, i.e. if every class is the most frequent class or has
+more than four cases in every sequence length. Example: Sequence length 1 contains 10 cases of class A and 6
+cases of class B. Sequence length 2 contains 3 cases of class A and 20 cases of class B. Class B gets 4
+synthetic cases for sequence length 1. Class A gets no synthetic cases for sequence length 2. Across all cases,
+class A has 13 cases and class B has 30 cases.
+\item \strong{Failed generation:} A synthetic case is only accepted if its \code{k} nearest neighbors among the cases of the
+sequence length all belong to the same group (the class or the other classes). If knnor does not create the
+requested number of accepted cases within 5000 passes over the selected cases of the class, or if knnor raises an
+error, the task returns no cases at all. All cases requested for this class, sequence length, and \code{k} are
+missing. This happens mainly if the class strongly overlaps with the other classes. No warning is given.
+}
 
 The synthetic cases are generated in parallel on the workers of the registered \code{foreach} backend. Every
 task gets its own seed which is drawn from the random number generator of the calling R session. Thus, the

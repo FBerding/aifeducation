@@ -372,8 +372,10 @@ with \code{get_dataset} and the corresponding data set for validation with \code
 belonging to the current state of the DataManagerClassifier. The synthetic cases are generated separately for
 every sequence length. Within every sequence length, the classes are filled up to the frequency of the most
 frequent class of this sequence length. Classes with at most four cases of a sequence length get no synthetic
-cases for this sequence length. Thus, the distribution of the classes across all cases can remain imbalanced.
-See \link{get_synthetic_cases_from_matrix} for details.
+cases for this sequence length. The classes are balanced only within the training data of the current fold
+(and the cases with pseudo labels if requested). Synthetic cases whose chunks all consist of padding are
+removed. Thus, the distribution of the classes across all cases can remain imbalanced. See
+\link{get_synthetic_cases_from_matrix} for the exact conditions.
   \subsection{Usage}{
     \if{html}{\out{<div class="r">}}
     \preformatted{DataManagerClassifier$create_synthetic(trace = TRUE, inc_pseudo_data = FALSE)}

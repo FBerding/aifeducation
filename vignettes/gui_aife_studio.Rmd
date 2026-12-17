@@ -1063,8 +1063,13 @@ number of cases for every class equals the number of cases of the
 majority class of this sequence length. A class with at most four cases
 of a sequence length gets no synthetic cases for this sequence length.
 Thus, the classes are balanced within every sequence length, but the
-distribution of the classes across all cases can remain imbalanced. The
-synthetic cases for every class are generated for all *k* between
+distribution of the classes across all cases can remain imbalanced. This
+is the case if a class has at most four cases in a sequence length or if
+KNNOR cannot create enough valid synthetic cases for a class. The latter
+happens mainly if a class strongly overlaps with the other classes.
+Across all cases, the classes are only balanced if every class is the
+most frequent class or has more than four cases in every sequence
+length. The synthetic cases for every class are generated for all *k* between
 *Min k* and *Max k*. Every *k* contributes proportional to the synthetic
 cases.
 
