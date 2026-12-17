@@ -407,15 +407,17 @@ DataManagerClassifier <- R6::R6Class(
         seq_length <- seq_length[idx_non_zero_length]
       }
 
-      if (dim(embeddings_syntehtic)[1L] > 1L) {
+      # id and length are passed as lists. Otherwise reticulate converts a vector with a
+      # single element to a scalar and a single synthetic case would fail.
+      if (dim(embeddings_syntehtic)[1L] > 0L) {
         # Add or replace current dataset for synthetic cases
         self$datasets$data_labeled_synthetic <- datasets$Dataset$from_dict(
           reticulate::dict(
             list(
-              id = rownames(embeddings_syntehtic),
+              id = as.list(rownames(embeddings_syntehtic)),
               input = prepare_r_array_for_dataset(embeddings_syntehtic),
               labels = reticulate::np_array(targets_synthetic, dtype = "int64"),
-              length = seq_length
+              length = as.list(unname(seq_length))
             ),
             convert = FALSE
           )
