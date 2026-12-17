@@ -18,16 +18,11 @@ import torch
 def map_input_to_labels(dataset):
   return {"labels": dataset["input"]}
   
-def map_input_to_matrix_form(dataset,times,features):
-  sequence=dataset["input"]
-  return {"matrix_form": np.float32(np.squeeze(np.reshape(sequence,(1,times*features))))}
-  #return {"matrix_form": np.float32(np.squeeze(np.reshape(sequence,newshape=(1,times*features))))}
-
-def map_labels_to_one_hot(dataset,num_classes):
-  label=int(dataset["labels"])
-  one_hot_vector=np.zeros((num_classes))
-  one_hot_vector[label]=1
-  return {"one_hot_encoding": one_hot_vector}
+def get_matrix_form(dataset,times,features):
+  # Reads the column input in one block and reshapes it to (cases, times*features)
+  # without storing an additional column in the dataset.
+  x=np.asarray(dataset.with_format("numpy",columns=["input"])[:]["input"],dtype=np.float32)
+  return np.reshape(x,(x.shape[0],times*features))
 
 def map_switch_pad_values(dataset,pad_value_old,pad_value_new):
   x=dataset["input"]

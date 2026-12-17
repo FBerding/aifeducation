@@ -1155,42 +1155,27 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
         msg = "Creating Checkpoint Directory"
       )
 
-      # Set target column
-      if (!private$model_config$require_one_hot) {
-        target_column <- "labels"
-      } else {
-        target_column <- "one_hot_encoding"
-      }
-
       data_set_weights <- datasets$Dataset$from_dict(
         reticulate::dict(list(
           sample_weights = sample_weights
         ))
       )
 
-      dataset_train <- train_data$add_column(
+      # Select columns before adding the weights. add_column materializes data sets with an indices mapping.
+      # Selecting first restricts this copy to the necessary columns.
+      dataset_train <- train_data$select_columns(c("input", "labels"))
+      dataset_train <- dataset_train$add_column(
         "sample_weights",
         extract_column_from_py_dataset(data_set_weights, "sample_weights")
       )
-      dataset_train <- dataset_train$select_columns(c("input", target_column, "sample_weights"))
-
-      if (private$model_config$require_one_hot) {
-        dataset_train <- dataset_train$rename_column(target_column, "labels")
-      }
 
       pytorch_train_data <- dataset_train$with_format("torch")
 
-      pytorch_val_data <- val_data$select_columns(c("input", target_column))
-      if (private$model_config$require_one_hot) {
-        pytorch_val_data <- pytorch_val_data$rename_column(target_column, "labels")
-      }
+      pytorch_val_data <- val_data$select_columns(c("input", "labels"))
       pytorch_val_data <- pytorch_val_data$with_format("torch")
 
       if (!is.null(test_data)) {
-        pytorch_test_data <- test_data$select_columns(c("input", target_column))
-        if (private$model_config$require_one_hot) {
-          pytorch_test_data <- pytorch_test_data$rename_column(target_column, "labels")
-        }
+        pytorch_test_data <- test_data$select_columns(c("input", "labels"))
         pytorch_test_data <- pytorch_test_data$with_format("torch")
       } else {
         pytorch_test_data <- NULL
@@ -1617,20 +1602,13 @@ ClassifiersBasedOnTextEmbeddings <- R6::R6Class(
         ))
       )
 
-      if (!private$model_config$require_one_hot) {
-        target_column <- "labels"
-      } else {
-        target_column <- "one_hot_encoding"
-      }
+      # Select columns before adding the weights. add_column materializes data sets with an indices mapping.
+      # Selecting first restricts this copy to the necessary columns.
+      lr_dataset <- lr_dataset$select_columns(c("input", "labels"))
       lr_dataset <- lr_dataset$add_column(
         "sample_weights",
         extract_column_from_py_dataset(data_set_weights, "sample_weights")
       )
-      lr_dataset <- lr_dataset$select_columns(c("input", target_column, "sample_weights"))
-
-      if (private$model_config$require_one_hot) {
-        lr_dataset <- lr_dataset$rename_column(target_column, "labels")
-      }
 
       trainer_manager=private$create_trainer_manager(
         train_data = lr_dataset,

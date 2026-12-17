@@ -121,17 +121,6 @@ DataManagerClassifier <- R6::R6Class(
       self$config$n_cores <- n_cores
       self$config$pad_value <- pad_value
 
-      # Add one hot encoding if necessary
-      if (self$config$one_hot_encoding) {
-        self$datasets$data_labeled <- private$add_one_hot_encoding(self$datasets$data_labeled)
-      }
-
-      # Add matrix map if necessary
-      if (self$config$add_matrix_map) {
-        self$datasets$data_labeled <- private$add_matrix_form(self$datasets$data_labeled)
-        self$datasets$data_unlabeled <- private$add_matrix_form(self$datasets$data_unlabeled)
-      }
-
       # create folds
       private$create_folds()
 
@@ -379,7 +368,11 @@ DataManagerClassifier <- R6::R6Class(
       # Create Synthetic Cases
       tmp_data$set_format("np")
       syn_cases <- get_synthetic_cases_from_matrix(
-        matrix_form = extract_column_from_py_dataset(tmp_data, "matrix_form"),
+        matrix_form = aife$HF$py_functions$get_matrix_form(
+          dataset = tmp_data,
+          times = as.integer(self$config$times),
+          features = as.integer(self$config$features)
+        ),
         target = extract_column_from_py_dataset(tmp_data, "labels"),
         sequence_length = extract_column_from_py_dataset(tmp_data, "length"),
         method = self$config$sc$methods,
@@ -430,15 +423,6 @@ DataManagerClassifier <- R6::R6Class(
             convert = FALSE
           )
         )
-
-
-        if (self$config$one_hot_encoding) {
-          self$datasets$data_labeled_synthetic <- private$add_one_hot_encoding(self$datasets$data_labeled_synthetic)
-        }
-
-        if (self$config$add_matrix_map) {
-          self$datasets$data_labeled_synthetic <- private$add_matrix_form(self$datasets$data_labeled_synthetic)
-        }
       } else {
         self$datasets$data_labeled_synthetic <- NULL
       }
@@ -490,14 +474,6 @@ DataManagerClassifier <- R6::R6Class(
           convert = FALSE
         )
       )
-
-      if (self$config$one_hot_encoding) {
-        self$datasets$data_labeled_pseudo <- private$add_one_hot_encoding(self$datasets$data_labeled_pseudo)
-      }
-
-      if (self$config$add_matrix_map) {
-        self$datasets$data_labeled_pseudo <- private$add_matrix_form(self$datasets$data_labeled_pseudo)
-      }
     },
     #---------------------------------------------------------------------------
     #' @description Method for requesting the minimal number of cases over all folds
@@ -526,6 +502,9 @@ DataManagerClassifier <- R6::R6Class(
   ),
   private = list(
     cache_dir = NULL,
+    labeled_ids = NULL,
+    labeled_labels = NULL,
+    unlabeled_ids = NULL,
     finalize = function() {
       unlink(x = private$cache_dir, recursive = TRUE)
       gc()
@@ -538,15 +517,8 @@ DataManagerClassifier <- R6::R6Class(
         data_set_embeddings <- data_embeddings$get_dataset()
       }
 
-      # Reduce embeddings to unique ids
       n_init_cases <- data_set_embeddings$num_rows
-      data_set_embeddings <- reduce_to_unique(data_set_embeddings, "id")
-      n_final_cases <- data_set_embeddings$num_rows
-
-      # Prepare classes for join
-      class_vector <- vector(length = n_final_cases)
-      class_vector[] <- NA
-      names(class_vector) <- extract_column_from_py_dataset(data_set_embeddings, "id")
+      ids <- extract_column_from_py_dataset(data_set_embeddings, "id")
 
       # Convert labels
       data_targets <- na.omit(data_targets)
@@ -554,21 +526,18 @@ DataManagerClassifier <- R6::R6Class(
       data_targets <- as.numeric(data_targets) - 1L
       names(data_targets) <- data_targets_names
 
-      # Estimate all targets which have an embedding input
-      relevant_target_names <- intersect(names(class_vector), y = names(data_targets))
+      # Label for every row of the data set. NA for cases without label.
+      class_vector <- unname(data_targets[match(ids, names(data_targets))])
 
-      # Add relevant data to the class vector
-      class_vector[relevant_target_names] <- data_targets[relevant_target_names]
-
-      # Sort class vector according to the input ids
-      class_vector <- class_vector[extract_column_from_py_dataset(data_set_embeddings, "id")]
-
-      # Get indices for labeled-unlabeled split
-      indices_unlabeled <- which(is.na(class_vector)) - 1L
-      indices_labeled <- which(!is.na(class_vector)) - 1L
-
-      # Add labels to data set
+      # Add labels to the data set before any selection. A data set without an indices mapping
+      # only appends the new column. After a selection add_column would copy the whole data set.
       data_set_embeddings <- data_set_embeddings$add_column("labels", np$array(class_vector))
+
+      # Reduce to unique ids (first occurrence) and get indices for labeled-unlabeled split.
+      # Both are realized with a single selection per subset.
+      is_unique <- !duplicated(ids)
+      indices_unlabeled <- which(is_unique & is.na(class_vector)) - 1L
+      indices_labeled <- which(is_unique & !is.na(class_vector)) - 1L
 
       # Split data
       self$datasets$data_labeled <- data_set_embeddings$select(as.integer(indices_labeled))
@@ -576,6 +545,16 @@ DataManagerClassifier <- R6::R6Class(
         self$datasets$data_unlabeled <- data_set_embeddings$select(as.integer(indices_unlabeled))
       } else {
         self$datasets$data_unlabeled <- NULL
+      }
+
+      # Keep ids and labels in the order of the data sets. This avoids reading these columns
+      # again from the data sets.
+      private$labeled_ids <- ids[indices_labeled + 1L]
+      private$labeled_labels <- class_vector[indices_labeled + 1L]
+      if (length(indices_unlabeled) != 0L) {
+        private$unlabeled_ids <- ids[indices_unlabeled + 1L]
+      } else {
+        private$unlabeled_ids <- NULL
       }
 
 
@@ -591,7 +570,7 @@ DataManagerClassifier <- R6::R6Class(
     #--------------------------------------------------------------------------
     get_all_labels = function() {
       self$datasets$data_labeled$set_format("np")
-      return(extract_column_from_py_dataset(self$datasets$data_labeled, "labels"))
+      return(private$labeled_labels)
     },
     #-------------------------------------------------------------------------
     check_and_calculate_number_folds = function(folds) {
@@ -625,42 +604,13 @@ DataManagerClassifier <- R6::R6Class(
       return(fin_k_folds)
     },
     #--------------------------------------------------------------------------
-    add_matrix_form = function(dataset) {
-      if (!is.null(dataset)) {
-        dataset <- dataset$map(aife$HF$py_functions$map_input_to_matrix_form,
-          fn_kwargs = list(
-            times = as.integer(self$config$times),
-            features = as.integer(self$config$features)
-          ),
-          load_from_cache_file = FALSE,
-          keep_in_memory = FALSE,
-          cache_file_name = create_py_dataset_cache_file_path(file.path(private$cache_dir, generate_id(15L)))
-        )
-        return(dataset)
-      } else {
-        return(NULL)
-      }
-    },
-    add_one_hot_encoding = function(dataset) {
-      if (!is.null(dataset)) {
-        dataset <- dataset$map(aife$HF$py_functions$map_labels_to_one_hot,
-          fn_kwargs = reticulate::dict(list(num_classes = as.integer(self$config$n_classes))),
-          load_from_cache_file = FALSE,
-          keep_in_memory = FALSE,
-          cache_file_name = create_py_dataset_cache_file_path(file.path(private$cache_dir, generate_id(15L)))
-        )
-        return(dataset)
-      } else {
-        return(NULL)
-      }
-    },
     create_indices_name_map = function() {
-      self$name_idx$labeled_data <- seq.int(from = 0L, to = (length(extract_column_from_py_dataset(self$datasets$data_labeled, "id"))) - 1L)
-      names(self$name_idx$labeled_data) <- extract_column_from_py_dataset(self$datasets$data_labeled, "id")
+      self$name_idx$labeled_data <- seq.int(from = 0L, to = length(private$labeled_ids) - 1L)
+      names(self$name_idx$labeled_data) <- private$labeled_ids
 
       if (!is.null(self$datasets$data_unlabeled)) {
-        self$name_idx$unlabeled_data <- seq.int(from = 0L, to = (length(extract_column_from_py_dataset(self$datasets$data_unlabeled, "id"))) - 1L)
-        names(self$name_idx$unlabeled_data) <- extract_column_from_py_dataset(self$datasets$data_unlabeled, "id")
+        self$name_idx$unlabeled_data <- seq.int(from = 0L, to = length(private$unlabeled_ids) - 1L)
+        names(self$name_idx$unlabeled_data) <- private$unlabeled_ids
       } else {
         self$name_idx$unlabeled_data <- NULL
       }
@@ -759,8 +709,8 @@ DataManagerClassifier <- R6::R6Class(
     create_folds = function() {
       # Create Train, Test, and Validation Samples--------------------------------
       # Check maximal number of folds, adjust, and create folds
-      data_targets <- factor(x = extract_column_from_py_dataset(self$datasets$data_labeled, "labels"))
-      names(data_targets) <- extract_column_from_py_dataset(self$datasets$data_labeled, "id")
+      data_targets <- factor(x = private$labeled_labels)
+      names(data_targets) <- private$labeled_ids
 
       folds <- private$get_folds(
         target = data_targets,
@@ -785,8 +735,8 @@ DataManagerClassifier <- R6::R6Class(
       }
     },
     create_final_sample = function(data_targets) {
-      data_targets <- factor(x = extract_column_from_py_dataset(self$datasets$data_labeled, "labels"))
-      names(data_targets) <- extract_column_from_py_dataset(self$datasets$data_labeled, "id")
+      data_targets <- factor(x = private$labeled_labels)
+      names(data_targets) <- private$labeled_ids
 
       names_final_split <- get_stratified_train_test_split(
         targets = data_targets,

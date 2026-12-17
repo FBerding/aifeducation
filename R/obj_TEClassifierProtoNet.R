@@ -374,31 +374,14 @@ TEClassifierProtoNet <- R6::R6Class(
       # Set loss function
       loss_cls_fct_name <- "ProtoNetworkMargin"
 
-      # Set target column
-      if (!private$model_config$require_one_hot) {
-        target_column <- "labels"
-      } else {
-        target_column <- "one_hot_encoding"
-      }
-
-      dataset_train <- train_data$select_columns(c("input", target_column))
-      if (private$model_config$require_one_hot) {
-        dataset_train <- dataset_train$rename_column(target_column, "labels")
-      }
-
+      dataset_train <- train_data$select_columns(c("input", "labels"))
       pytorch_train_data <- dataset_train$with_format("torch")
 
-      pytorch_val_data <- val_data$select_columns(c("input", target_column))
-      if (private$model_config$require_one_hot) {
-        pytorch_val_data <- pytorch_val_data$rename_column(target_column, "labels")
-      }
+      pytorch_val_data <- val_data$select_columns(c("input", "labels"))
       pytorch_val_data <- pytorch_val_data$with_format("torch")
 
       if (!is.null(test_data)) {
-        pytorch_test_data <- test_data$select_columns(c("input", target_column))
-        if (private$model_config$require_one_hot) {
-          pytorch_test_data <- pytorch_test_data$rename_column(target_column, "labels")
-        }
+        pytorch_test_data <- test_data$select_columns(c("input", "labels"))
         pytorch_test_data <- pytorch_test_data$with_format("torch")
       } else {
         pytorch_test_data <- NULL

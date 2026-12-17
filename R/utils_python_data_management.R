@@ -212,41 +212,36 @@ extract_column_from_py_dataset <- function(py_dataset, column_name, format = "R"
     type_classes = "datasets.arrow_dataset.Dataset"
   )
 
-  if (check_versions(
-    a = get_py_package_version("datasets"),
-    operator = ">",
-    b = "3.6.0"
-  )) {
+  if (datasets_version_above_3_6()) {
     data_column <- py_dataset$select_columns(column_name)
     if (format == "R") {
-      data_column$set_format("numpy")
       if (data_column$num_rows == 1L) {
         data_column <- data_column$`repeat`(2L)
 
-        r_column <- data_column[column_name]
-        r_column <- r_column[seq.int(from = 0, to = data_column$num_rows - 1L)]
+        r_column <- read_all_rows_of_column(data_column, column_name, "numpy")
 
         if (is.array(r_column) || is.matrix(r_column)) {
           r_column <- utils::head(r_column, n = 1L)
         }
       } else {
-        r_column <- data_column[column_name]
-        r_column <- r_column[seq.int(from = 0, to = data_column$num_rows - 1L)]
+        r_column <- read_all_rows_of_column(data_column, column_name, "numpy")
       }
 
       if (length(dim(r_column)) <= 1L) {
         r_column <- as.vector(r_column)
       }
-      rm(data_column)
-      gc()
-      if (is.list(r_column)){
-        r_column=unlist(r_column)
+      if (is.list(r_column)) {
+        r_column <- unlist(r_column)
       }
       return(r_column)
     } else {
-      data_column$set_format(format)
-      r_column <- data_column[column_name]
-      r_column <- r_column[seq.int(from = 0, to = data_column$num_rows - 1L)]
+      if (data_column$num_rows == 1L) {
+        # A single case is returned without the dimension for the cases
+        formatted <- data_column$with_format(type = format, columns = list(column_name))
+        r_column <- reticulate::py_get_item(formatted, 0L)[[column_name]]
+      } else {
+        r_column <- read_all_rows_of_column(data_column, column_name, format)
+      }
       if (format == "numpy") {
         r_column <- reticulate::r_to_py(r_column)
       }
@@ -269,6 +264,28 @@ extract_column_from_py_dataset <- function(py_dataset, column_name, format = "R"
       return(r_column)
     }
   }
+}
+
+# Reads all rows of a column in one block. A slice is passed instead of a vector with the index of every row.
+# The format is set only for the returned view and does not change py_dataset.
+read_all_rows_of_column <- function(py_dataset, column_name, format) {
+  formatted <- py_dataset$with_format(type = format, columns = list(column_name))
+  batch <- reticulate::py_get_item(formatted, reticulate::py_eval("slice(None)", convert = FALSE))
+  return(batch[[column_name]])
+}
+
+# The version of 'datasets' does not change within a session. Requesting the version
+# imports the package and is therefore cached after the first successful request.
+.py_data_management_cache <- new.env(parent = emptyenv())
+datasets_version_above_3_6 <- function() {
+  if (is.null(.py_data_management_cache$datasets_above_3_6)) {
+    version <- get_py_package_version("datasets")
+    if (is.na(version)) {
+      return(check_versions(a = version, operator = ">", b = "3.6.0"))
+    }
+    .py_data_management_cache$datasets_above_3_6 <- check_versions(a = version, operator = ">", b = "3.6.0")
+  }
+  return(.py_data_management_cache$datasets_above_3_6)
 }
 
 #' @title File path for caching data sets

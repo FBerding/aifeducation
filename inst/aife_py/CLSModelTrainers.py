@@ -1085,10 +1085,11 @@ class StandardClassifierTrainer(ClassifierTrainerBase):
             device=self.safe_device,
             dtype=self.safe_dtype,
         )
-        self.static_label = torch.randn(
-            (self.config.batch_size, self.config.n_classes),
+        # Class indices. The one hot targets are created on the device within the step.
+        self.static_label = torch.zeros(
+            (self.config.batch_size,),
             device=self.safe_device,
-            dtype=self.safe_dtype,
+            dtype=torch.long,
         )
         self.static_sample_weights = torch.ones(
             (self.config.batch_size,),
@@ -1111,40 +1112,45 @@ class StandardClassifierTrainer(ClassifierTrainerBase):
                 name="validation",
             )
 
+    def one_hot_target(self, label_idx: torch.Tensor) -> torch.Tensor:
+        return torch.nn.functional.one_hot(
+            label_idx, num_classes=self.config.n_classes
+        ).to(dtype=self.safe_dtype)
+
     def graph_train_step(
         self,
         inputs: torch.Tensor,
-        labels: torch.Tensor,
+        label_idx: torch.Tensor,
         sample_weights: torch.Tensor,
     ) -> None:
         self.optimizer.zero_grad(set_to_none=False)
         loss, output = self.trainer_model(
             static_input=inputs,
-            static_target=labels,
+            static_target=self.one_hot_target(label_idx),
             static_sample_weights=sample_weights,
         )
         self.optimizer_step(loss)
         self.accumulate_metrics(
             loss=loss.detach(),
             logits=output.detach(),
-            label_idx=labels.max(dim=1).indices,
+            label_idx=label_idx,
         )
 
     def graph_eval_step(
         self,
         inputs: torch.Tensor,
-        labels: torch.Tensor,
+        label_idx: torch.Tensor,
         sample_weights: torch.Tensor,
     ) -> None:
         loss, output = self.trainer_model(
             static_input=inputs,
-            static_target=labels,
+            static_target=self.one_hot_target(label_idx),
             static_sample_weights=sample_weights,
         )
         self.accumulate_metrics(
             loss=loss.detach(),
             logits=output.detach(),
-            label_idx=labels.max(dim=1).indices,
+            label_idx=label_idx,
         )
 
     def run_epoch_with_graphs(
@@ -1188,7 +1194,7 @@ class StandardClassifierTrainer(ClassifierTrainerBase):
                     # A batch of a different size cannot replay the graph
                     step_fn(
                         inputs.to(self.safe_device, dtype=self.safe_dtype),
-                        labels.to(self.safe_device, dtype=self.safe_dtype),
+                        labels.to(self.safe_device, dtype=torch.long),
                         (
                             sample_weights.to(self.safe_device, dtype=self.safe_dtype)
                             if sample_weights is not None
@@ -1273,7 +1279,7 @@ class StandardClassifierTrainer(ClassifierTrainerBase):
                 ):
                     loss, output = self.trainer_model(
                         static_input=self.static_input,
-                        static_target=self.static_label,
+                        static_target=self.one_hot_target(self.static_label),
                         static_sample_weights=self.static_sample_weights,
                     )
 
@@ -1301,7 +1307,7 @@ class StandardClassifierTrainer(ClassifierTrainerBase):
 
                 output = output.detach()
                 total_loss += loss
-                label_idx = self.static_label.max(dim=1).indices
+                label_idx = self.static_label
 
                 confusion_matrix += multiclass_confusion_matrix(
                     input=output,
